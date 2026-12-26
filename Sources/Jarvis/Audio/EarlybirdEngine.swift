@@ -1,4 +1,5 @@
 import Accelerate
+import EarlybirdKernels
 import Foundation
 
 // MARK: - Public Value Types
@@ -255,12 +256,12 @@ public final class EarlybirdTokenizer: @unchecked Sendable {
     }
 }
 
-// MARK: - Packed Quantized Weight Matrix (Group-128 Q4/Q8 + Fused NEON GEMV & L2-Tiled GEMM)
+// MARK: - Packed Quantized Weight Matrix (Group-128 Q4/Q8 + Fused GEMV & L2-Tiled GEMM)
 
 /// Compact quantized weight matrix kept packed in RAM (~17.5 MB total for Earlybird-29M vs ~116 MB FP32):
 /// - Preserves exact group-128 `Float(code) * scale + zero` dequantization math
-/// - Fused ARM64 NEON SIMD8 GEMV for `rows <= 4` (zero FP32 unpack allocation, 8× lower memory bandwidth)
-/// - Reusable L2-tiled dequant buffer feeding `cblas_sgemm` for larger `rows`
+/// - Fused GEMV in C (`EarlybirdKernels`) for `rows <= 4` (zero FP32 unpack allocation, 8× lower memory bandwidth)
+/// - Reusable L2-tiled dequant buffer, filled by the same C code, feeding `cblas_sgemm` for larger `rows`
 public struct EarlybirdPackedMatrix: Sendable {
     public enum Storage: Sendable {
         case q4(qBytes: [UInt8], scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
@@ -309,27 +310,11 @@ public struct EarlybirdPackedMatrix: Sendable {
                               let zPtr = zBuf.baseAddress else { return }
                         let aligned = (qRows == rows && qN == cols && totalCodes >= rows * cols && (cols & 1) == 0 && (groupSize & 1) == 0)
                         if aligned {
-                            let rowByteStride = cols >> 1
-                            for localR in 0..<countR {
-                                let r = rowRange.lowerBound + localR
-                                let byteBase = r * rowByteStride
-                                let sRowBase = r * numGroups
-                                let outRow = dstPtr.advanced(by: localR * cols)
-                                for g in 0..<numGroups {
-                                    let cStart = g * groupSize
-                                    let cEnd = min(cols, cStart + groupSize)
-                                    if cStart >= cEnd { break }
-                                    let sc = sPtr[sRowBase + g]
-                                    let zr = zPtr[sRowBase + g]
-                                    var c = cStart
-                                    while c < cEnd {
-                                        let byte = qPtr[byteBase + (c >> 1)]
-                                        outRow[c] = Float(byte & 0x0F) * sc + zr
-                                        outRow[c + 1] = Float(byte >> 4) * sc + zr
-                                        c += 2
-                                    }
-                                }
-                            }
+                            let first = rowRange.lowerBound
+                            earlybird_unpack4(earlybird_weights(
+                                codes: qPtr + first * (cols >> 1), scales: sPtr + first * numGroups, zeros: zPtr + first * numGroups,
+                                rows: countR, cols: cols, groups: numGroups, group: groupSize
+                            ), dstPtr)
                         } else {
                             let qLen = qBuf.count
                             for localR in 0..<countR {
@@ -365,22 +350,11 @@ public struct EarlybirdPackedMatrix: Sendable {
                               let zPtr = zBuf.baseAddress else { return }
                         let aligned = (qRows == rows && qN == cols && totalCodes >= rows * cols)
                         if aligned {
-                            for localR in 0..<countR {
-                                let r = rowRange.lowerBound + localR
-                                let rowBase = r * cols
-                                let sRowBase = r * numGroups
-                                let outRow = dstPtr.advanced(by: localR * cols)
-                                for g in 0..<numGroups {
-                                    let cStart = g * groupSize
-                                    let cEnd = min(cols, cStart + groupSize)
-                                    if cStart >= cEnd { break }
-                                    let sc = sPtr[sRowBase + g]
-                                    let zr = zPtr[sRowBase + g]
-                                    for c in cStart..<cEnd {
-                                        outRow[c] = Float(qPtr[rowBase + c]) * sc + zr
-                                    }
-                                }
-                            }
+                            let first = rowRange.lowerBound
+                            earlybird_unpack8(earlybird_weights(
+                                codes: qPtr + first * cols, scales: sPtr + first * numGroups, zeros: zPtr + first * numGroups,
+                                rows: countR, cols: cols, groups: numGroups, group: groupSize
+                            ), dstPtr)
                         } else {
                             let qLen = qBuf.count
                             for localR in 0..<countR {
@@ -412,7 +386,7 @@ public final class EarlybirdWorkspace {
     var tileBuf: [Float] = []
     var xEven: [Float] = []
     var xOdd: [Float] = []
-    var xGroupSum: [Float] = []
+    var xGroupSum: [Float] = [] // [numGroups, 4], one column per input row
     var scores: [Float] = []
     var expBuf: [Float] = []
 
@@ -433,8 +407,8 @@ public final class EarlybirdWorkspace {
         if xOdd.count < rows * halfIn {
             xOdd = [Float](repeating: 0, count: rows * halfIn)
         }
-        if xGroupSum.count < rows * numGroups {
-            xGroupSum = [Float](repeating: 0, count: rows * numGroups)
+        if xGroupSum.count < 4 * numGroups {
+            xGroupSum = [Float](repeating: 0, count: 4 * numGroups)
         }
     }
 
@@ -1210,7 +1184,7 @@ public enum EarlybirdMath {
     }
 
     /// Packed-weight linear projection `Y = X @ W^T (+ bias)`:
-    /// - `rows <= 4`: Fused ARM64 NEON SIMD8 group-128 dequant-GEMV (0 FP32 weight unpack, 8× lower bandwidth!)
+    /// - `rows <= 4`: Fused group-128 dequant-GEMV in C (0 FP32 weight unpack, 8× lower bandwidth!)
     /// - `rows > 4`: Reusable L2-tiled dequant buffer (64 rows/tile) feeding `cblas_sgemm`!
     public static func linearPacked(
         _ x: [Float],
@@ -1228,13 +1202,13 @@ public enum EarlybirdMath {
             return linear(x, rows: rows, inDim: inDim, weight: w, outDim: outDim, bias: bias)
 
         case .q4(let qBytes, let scales, let zeros, let qRows, let qN, let numGroups, let groupSize, let totalCodes):
-            let canFusedNEON = (rows <= 4)
+            let canFuse = (rows <= 4)
                 && qRows == outDim
                 && qN == inDim
                 && totalCodes >= outDim * inDim
                 && (inDim & 1) == 0
                 && (groupSize & 1) == 0
-            if canFusedNEON {
+            if canFuse {
                 return fusedQ4GEMV(
                     x: x,
                     rows: rows,
@@ -1252,11 +1226,11 @@ public enum EarlybirdMath {
             return tiledPackedGEMM(x: x, rows: rows, inDim: inDim, weight: weight, bias: bias, workspace: workspace)
 
         case .q8(let qBytes, let scales, let zeros, let qRows, let qN, let numGroups, let groupSize, let totalCodes):
-            let canFusedNEON = (rows <= 4)
+            let canFuse = (rows <= 4)
                 && qRows == outDim
                 && qN == inDim
                 && totalCodes >= outDim * inDim
-            if canFusedNEON {
+            if canFuse {
                 return fusedQ8GEMV(
                     x: x,
                     rows: rows,
@@ -1275,9 +1249,9 @@ public enum EarlybirdMath {
         }
     }
 
-    /// Fused Q4 group-128 NEON SIMD8 GEMV (`rows <= 4`):
+    /// Fused Q4 group-128 GEMV (`rows <= 4`):
     /// Exploits `sum_c x[c] * (code * s + z) = s * sum_c(x[c] * code) + z * sum_c(x[c])`
-    /// with pre-split even/odd input vectors so 8 packed bytes (16 weights) execute in 2 NEON `SIMD8<Float>` FMAs!
+    /// with pre-split even/odd input columns, so that both halves of a packed byte line up with their inputs.
     private static func fusedQ4GEMV(
         x: [Float],
         rows: Int,
@@ -1294,37 +1268,22 @@ public enum EarlybirdMath {
         let halfIn = inDim >> 1
         let ws = workspace ?? EarlybirdWorkspace()
         ws.ensureGEMVScratch(rows: rows, halfIn: halfIn, numGroups: numGroups)
+        sumGroups(of: x, rows: rows, inDim: inDim, numGroups: numGroups, groupSize: groupSize, workspace: ws)
 
-        // Pre-split X into even/odd columns and precompute per-group input sums ONCE for all outDim rows
+        // Pre-split X into even/odd columns ONCE for all outDim rows
         x.withUnsafeBufferPointer { xBuf in
             ws.xEven.withUnsafeMutableBufferPointer { xeBuf in
                 ws.xOdd.withUnsafeMutableBufferPointer { xoBuf in
-                    ws.xGroupSum.withUnsafeMutableBufferPointer { xgBuf in
-                        guard let xPtr = xBuf.baseAddress,
-                              let xePtr = xeBuf.baseAddress,
-                              let xoPtr = xoBuf.baseAddress,
-                              let xgPtr = xgBuf.baseAddress else { return }
-                        for m in 0..<rows {
-                            let xRow = xPtr.advanced(by: m * inDim)
-                            let xeRow = xePtr.advanced(by: m * halfIn)
-                            let xoRow = xoPtr.advanced(by: m * halfIn)
-                            for k in 0..<halfIn {
-                                xeRow[k] = xRow[k << 1]
-                                xoRow[k] = xRow[(k << 1) + 1]
-                            }
-                            let xgRow = xgPtr.advanced(by: m * numGroups)
-                            for g in 0..<numGroups {
-                                let cStart = g * groupSize
-                                let cEnd = min(inDim, cStart + groupSize)
-                                let gLen = cEnd - cStart
-                                if gLen > 0 {
-                                    var s: Float = 0
-                                    vDSP_sve(xRow.advanced(by: cStart), 1, &s, vDSP_Length(gLen))
-                                    xgRow[g] = s
-                                } else {
-                                    xgRow[g] = 0
-                                }
-                            }
+                    guard let xPtr = xBuf.baseAddress,
+                          let xePtr = xeBuf.baseAddress,
+                          let xoPtr = xoBuf.baseAddress else { return }
+                    for m in 0..<rows {
+                        let xRow = xPtr.advanced(by: m * inDim)
+                        let xeRow = xePtr.advanced(by: m * halfIn)
+                        let xoRow = xoPtr.advanced(by: m * halfIn)
+                        for k in 0..<halfIn {
+                            xeRow[k] = xRow[k << 1]
+                            xoRow[k] = xRow[(k << 1) + 1]
                         }
                     }
                 }
@@ -1332,8 +1291,6 @@ public enum EarlybirdMath {
         }
 
         var out = [Float](repeating: 0, count: rows * outDim)
-        let rowByteStride = halfIn
-
         qBytes.withUnsafeBufferPointer { qBuf in
             scales.withUnsafeBufferPointer { sBuf in
                 zeros.withUnsafeBufferPointer { zBuf in
@@ -1348,130 +1305,10 @@ public enum EarlybirdMath {
                                           let xoPtr = xoBuf.baseAddress,
                                           let xgPtr = xgBuf.baseAddress,
                                           let oPtr = oBuf.baseAddress else { return }
-
-                                    if rows == 1 {
-                                        for r in 0..<outDim {
-                                            let byteBase = r * rowByteStride
-                                            let sRowBase = r * numGroups
-                                            var total: Float = 0
-                                            for g in 0..<numGroups {
-                                                let cStart = g * groupSize
-                                                let cEnd = min(inDim, cStart + groupSize)
-                                                let bStart = cStart >> 1
-                                                let bEnd = cEnd >> 1
-                                                var b = bStart
-                                                var accEven = SIMD8<Float>.zero
-                                                var accOdd = SIMD8<Float>.zero
-                                                while b + 8 <= bEnd {
-                                                    let qOff = byteBase + b
-                                                    let b0 = qPtr[qOff];     let b1 = qPtr[qOff + 1]
-                                                    let b2 = qPtr[qOff + 2]; let b3 = qPtr[qOff + 3]
-                                                    let b4 = qPtr[qOff + 4]; let b5 = qPtr[qOff + 5]
-                                                    let b6 = qPtr[qOff + 6]; let b7 = qPtr[qOff + 7]
-                                                    let lo = SIMD8<Float>(
-                                                        Float(b0 & 0x0F), Float(b1 & 0x0F), Float(b2 & 0x0F), Float(b3 & 0x0F),
-                                                        Float(b4 & 0x0F), Float(b5 & 0x0F), Float(b6 & 0x0F), Float(b7 & 0x0F)
-                                                    )
-                                                    let hi = SIMD8<Float>(
-                                                        Float(b0 >> 4), Float(b1 >> 4), Float(b2 >> 4), Float(b3 >> 4),
-                                                        Float(b4 >> 4), Float(b5 >> 4), Float(b6 >> 4), Float(b7 >> 4)
-                                                    )
-                                                    let xe = SIMD8<Float>(
-                                                        xePtr[b], xePtr[b + 1], xePtr[b + 2], xePtr[b + 3],
-                                                        xePtr[b + 4], xePtr[b + 5], xePtr[b + 6], xePtr[b + 7]
-                                                    )
-                                                    let xo = SIMD8<Float>(
-                                                        xoPtr[b], xoPtr[b + 1], xoPtr[b + 2], xoPtr[b + 3],
-                                                        xoPtr[b + 4], xoPtr[b + 5], xoPtr[b + 6], xoPtr[b + 7]
-                                                    )
-                                                    accEven.addProduct(lo, xe)
-                                                    accOdd.addProduct(hi, xo)
-                                                    b += 8
-                                                }
-                                                var groupDot = (accEven + accOdd).sum()
-                                                while b < bEnd {
-                                                    let byte = qPtr[byteBase + b]
-                                                    groupDot += Float(byte & 0x0F) * xePtr[b] + Float(byte >> 4) * xoPtr[b]
-                                                    b += 1
-                                                }
-                                                total += groupDot * sPtr[sRowBase + g] + zPtr[sRowBase + g] * xgPtr[g]
-                                            }
-                                            oPtr[r] = total
-                                        }
-                                    } else {
-                                        // Share weight nibble unpacking across M in 2...4 input rows!
-                                        for r in 0..<outDim {
-                                            let byteBase = r * rowByteStride
-                                            let sRowBase = r * numGroups
-                                            var totals = SIMD4<Float>.zero
-                                            for g in 0..<numGroups {
-                                                let cStart = g * groupSize
-                                                let cEnd = min(inDim, cStart + groupSize)
-                                                let bStart = cStart >> 1
-                                                let bEnd = cEnd >> 1
-                                                let sc = sPtr[sRowBase + g]
-                                                let zr = zPtr[sRowBase + g]
-                                                var m0e = SIMD8<Float>.zero; var m0o = SIMD8<Float>.zero
-                                                var m1e = SIMD8<Float>.zero; var m1o = SIMD8<Float>.zero
-                                                var m2e = SIMD8<Float>.zero; var m2o = SIMD8<Float>.zero
-                                                var m3e = SIMD8<Float>.zero; var m3o = SIMD8<Float>.zero
-                                                var b = bStart
-                                                while b + 8 <= bEnd {
-                                                    let qOff = byteBase + b
-                                                    let b0 = qPtr[qOff];     let b1 = qPtr[qOff + 1]
-                                                    let b2 = qPtr[qOff + 2]; let b3 = qPtr[qOff + 3]
-                                                    let b4 = qPtr[qOff + 4]; let b5 = qPtr[qOff + 5]
-                                                    let b6 = qPtr[qOff + 6]; let b7 = qPtr[qOff + 7]
-                                                    let lo = SIMD8<Float>(
-                                                        Float(b0 & 0x0F), Float(b1 & 0x0F), Float(b2 & 0x0F), Float(b3 & 0x0F),
-                                                        Float(b4 & 0x0F), Float(b5 & 0x0F), Float(b6 & 0x0F), Float(b7 & 0x0F)
-                                                    )
-                                                    let hi = SIMD8<Float>(
-                                                        Float(b0 >> 4), Float(b1 >> 4), Float(b2 >> 4), Float(b3 >> 4),
-                                                        Float(b4 >> 4), Float(b5 >> 4), Float(b6 >> 4), Float(b7 >> 4)
-                                                    )
-                                                    m0e.addProduct(lo, SIMD8<Float>(xePtr[b], xePtr[b+1], xePtr[b+2], xePtr[b+3], xePtr[b+4], xePtr[b+5], xePtr[b+6], xePtr[b+7]))
-                                                    m0o.addProduct(hi, SIMD8<Float>(xoPtr[b], xoPtr[b+1], xoPtr[b+2], xoPtr[b+3], xoPtr[b+4], xoPtr[b+5], xoPtr[b+6], xoPtr[b+7]))
-                                                    let off1 = halfIn + b
-                                                    m1e.addProduct(lo, SIMD8<Float>(xePtr[off1], xePtr[off1+1], xePtr[off1+2], xePtr[off1+3], xePtr[off1+4], xePtr[off1+5], xePtr[off1+6], xePtr[off1+7]))
-                                                    m1o.addProduct(hi, SIMD8<Float>(xoPtr[off1], xoPtr[off1+1], xoPtr[off1+2], xoPtr[off1+3], xoPtr[off1+4], xoPtr[off1+5], xoPtr[off1+6], xoPtr[off1+7]))
-                                                    if rows >= 3 {
-                                                        let off2 = 2 * halfIn + b
-                                                        m2e.addProduct(lo, SIMD8<Float>(xePtr[off2], xePtr[off2+1], xePtr[off2+2], xePtr[off2+3], xePtr[off2+4], xePtr[off2+5], xePtr[off2+6], xePtr[off2+7]))
-                                                        m2o.addProduct(hi, SIMD8<Float>(xoPtr[off2], xoPtr[off2+1], xoPtr[off2+2], xoPtr[off2+3], xoPtr[off2+4], xoPtr[off2+5], xoPtr[off2+6], xoPtr[off2+7]))
-                                                    }
-                                                    if rows == 4 {
-                                                        let off3 = 3 * halfIn + b
-                                                        m3e.addProduct(lo, SIMD8<Float>(xePtr[off3], xePtr[off3+1], xePtr[off3+2], xePtr[off3+3], xePtr[off3+4], xePtr[off3+5], xePtr[off3+6], xePtr[off3+7]))
-                                                        m3o.addProduct(hi, SIMD8<Float>(xoPtr[off3], xoPtr[off3+1], xoPtr[off3+2], xoPtr[off3+3], xoPtr[off3+4], xoPtr[off3+5], xoPtr[off3+6], xoPtr[off3+7]))
-                                                    }
-                                                    b += 8
-                                                }
-                                                var d0 = (m0e + m0o).sum()
-                                                var d1 = (m1e + m1o).sum()
-                                                var d2 = rows >= 3 ? (m2e + m2o).sum() : 0
-                                                var d3 = rows == 4 ? (m3e + m3o).sum() : 0
-                                                while b < bEnd {
-                                                    let byte = qPtr[byteBase + b]
-                                                    let l = Float(byte & 0x0F)
-                                                    let h = Float(byte >> 4)
-                                                    d0 += l * xePtr[b] + h * xoPtr[b]
-                                                    d1 += l * xePtr[halfIn + b] + h * xoPtr[halfIn + b]
-                                                    if rows >= 3 { d2 += l * xePtr[2 * halfIn + b] + h * xoPtr[2 * halfIn + b] }
-                                                    if rows == 4 { d3 += l * xePtr[3 * halfIn + b] + h * xoPtr[3 * halfIn + b] }
-                                                    b += 1
-                                                }
-                                                totals[0] += d0 * sc + zr * xgPtr[g]
-                                                totals[1] += d1 * sc + zr * xgPtr[numGroups + g]
-                                                if rows >= 3 { totals[2] += d2 * sc + zr * xgPtr[2 * numGroups + g] }
-                                                if rows == 4 { totals[3] += d3 * sc + zr * xgPtr[3 * numGroups + g] }
-                                            }
-                                            oPtr[r] = totals[0]
-                                            oPtr[outDim + r] = totals[1]
-                                            if rows >= 3 { oPtr[2 * outDim + r] = totals[2] }
-                                            if rows == 4 { oPtr[3 * outDim + r] = totals[3] }
-                                        }
-                                    }
+                                    earlybird_multiply4(earlybird_weights(
+                                        codes: qPtr, scales: sPtr, zeros: zPtr,
+                                        rows: outDim, cols: inDim, groups: numGroups, group: groupSize
+                                    ), xePtr, xoPtr, xgPtr, rows, oPtr)
                                 }
                             }
                         }
@@ -1486,7 +1323,7 @@ public enum EarlybirdMath {
         return out
     }
 
-    /// Fused Q8 group-128 NEON SIMD8 GEMV (`rows <= 4`).
+    /// Fused Q8 group-128 GEMV (`rows <= 4`).
     private static func fusedQ8GEMV(
         x: [Float],
         rows: Int,
@@ -1502,28 +1339,7 @@ public enum EarlybirdMath {
     ) -> [Float] {
         let ws = workspace ?? EarlybirdWorkspace()
         ws.ensureGEMVScratch(rows: rows, halfIn: 0, numGroups: numGroups)
-
-        x.withUnsafeBufferPointer { xBuf in
-            ws.xGroupSum.withUnsafeMutableBufferPointer { xgBuf in
-                guard let xPtr = xBuf.baseAddress, let xgPtr = xgBuf.baseAddress else { return }
-                for m in 0..<rows {
-                    let xRow = xPtr.advanced(by: m * inDim)
-                    let xgRow = xgPtr.advanced(by: m * numGroups)
-                    for g in 0..<numGroups {
-                        let cStart = g * groupSize
-                        let cEnd = min(inDim, cStart + groupSize)
-                        let gLen = cEnd - cStart
-                        if gLen > 0 {
-                            var s: Float = 0
-                            vDSP_sve(xRow.advanced(by: cStart), 1, &s, vDSP_Length(gLen))
-                            xgRow[g] = s
-                        } else {
-                            xgRow[g] = 0
-                        }
-                    }
-                }
-            }
-        }
+        sumGroups(of: x, rows: rows, inDim: inDim, numGroups: numGroups, groupSize: groupSize, workspace: ws)
 
         var out = [Float](repeating: 0, count: rows * outDim)
         x.withUnsafeBufferPointer { xBuf in
@@ -1538,41 +1354,10 @@ public enum EarlybirdMath {
                                       let zPtr = zBuf.baseAddress,
                                       let xgPtr = xgBuf.baseAddress,
                                       let oPtr = oBuf.baseAddress else { return }
-                                for r in 0..<outDim {
-                                    let rowBase = r * inDim
-                                    let sRowBase = r * numGroups
-                                    for m in 0..<rows {
-                                        let xRow = xPtr.advanced(by: m * inDim)
-                                        let xgRow = xgPtr.advanced(by: m * numGroups)
-                                        var total: Float = 0
-                                        for g in 0..<numGroups {
-                                            let cStart = g * groupSize
-                                            let cEnd = min(inDim, cStart + groupSize)
-                                            var c = cStart
-                                            var acc = SIMD8<Float>.zero
-                                            while c + 8 <= cEnd {
-                                                let qOff = rowBase + c
-                                                let wVec = SIMD8<Float>(
-                                                    Float(qPtr[qOff]), Float(qPtr[qOff+1]), Float(qPtr[qOff+2]), Float(qPtr[qOff+3]),
-                                                    Float(qPtr[qOff+4]), Float(qPtr[qOff+5]), Float(qPtr[qOff+6]), Float(qPtr[qOff+7])
-                                                )
-                                                let xVec = SIMD8<Float>(
-                                                    xRow[c], xRow[c+1], xRow[c+2], xRow[c+3],
-                                                    xRow[c+4], xRow[c+5], xRow[c+6], xRow[c+7]
-                                                )
-                                                acc.addProduct(wVec, xVec)
-                                                c += 8
-                                            }
-                                            var groupDot = acc.sum()
-                                            while c < cEnd {
-                                                groupDot += Float(qPtr[rowBase + c]) * xRow[c]
-                                                c += 1
-                                            }
-                                            total += groupDot * sPtr[sRowBase + g] + zPtr[sRowBase + g] * xgRow[g]
-                                        }
-                                        oPtr[m * outDim + r] = total
-                                    }
-                                }
+                                earlybird_multiply8(earlybird_weights(
+                                    codes: qPtr, scales: sPtr, zeros: zPtr,
+                                    rows: outDim, cols: inDim, groups: numGroups, group: groupSize
+                                ), xPtr, xgPtr, rows, oPtr)
                             }
                         }
                     }
@@ -1584,6 +1369,26 @@ public enum EarlybirdMath {
             addBiasInPlace(&out, rows: rows, outDim: outDim, bias: bias)
         }
         return out
+    }
+
+    /// The sum of every group of inputs, ONCE for all outDim rows, into `workspace.xGroupSum`.
+    private static func sumGroups(of x: [Float], rows: Int, inDim: Int, numGroups: Int, groupSize: Int, workspace ws: EarlybirdWorkspace) {
+        x.withUnsafeBufferPointer { xBuf in
+            ws.xGroupSum.withUnsafeMutableBufferPointer { xgBuf in
+                guard let xPtr = xBuf.baseAddress, let xgPtr = xgBuf.baseAddress else { return }
+                for g in 0..<numGroups {
+                    let cStart = g * groupSize
+                    let gLen = min(inDim, cStart + groupSize) - cStart
+                    for m in 0..<4 {
+                        var s: Float = 0
+                        if m < rows && gLen > 0 {
+                            vDSP_sve(xPtr.advanced(by: m * inDim + cStart), 1, &s, vDSP_Length(gLen))
+                        }
+                        xgPtr[4 * g + m] = s
+                    }
+                }
+            }
+        }
     }
 
     /// Reusable L2-tiled dequant buffer (64 rows/tile) feeding `cblas_sgemm` for larger batches (`rows > 4`).
