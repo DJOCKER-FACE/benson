@@ -94,38 +94,37 @@ public final class EarlybirdTokenizer: @unchecked Sendable {
     public let isWordStart: [Bool]
     public let vocabSize: Int
 
-    public init(tokenizerJSONURL: URL) throws {
-        let data = try Data(contentsOf: tokenizerJSONURL)
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let model = root["model"] as? [String: Any],
-              let vocab = model["vocab"] as? [String: Any] else {
-            throw EarlybirdError.invalidTokenizer("missing model.vocab dictionary")
-        }
-
-        var maxID = -1
-        for (_, v) in vocab {
-            if let id = v as? Int, id > maxID {
-                maxID = id
+    public convenience init(tokenizerJSONURL: URL) throws {
+        // The file becomes 135,000 objects, nearly all of them for merges that are not used here. The pool lets go of them.
+        self.init(idToToken: try autoreleasepool {
+            let data = try Data(contentsOf: tokenizerJSONURL)
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let model = root["model"] as? [String: Any],
+                  let vocab = model["vocab"] as? [String: Any] else {
+                throw EarlybirdError.invalidTokenizer("missing model.vocab dictionary")
             }
-        }
-        guard maxID >= 2 else {
-            throw EarlybirdError.invalidTokenizer("empty vocab")
-        }
 
-        var tokens = [String](repeating: "", count: maxID + 1)
-        var starts = [Bool](repeating: false, count: maxID + 1)
-        for (piece, v) in vocab {
-            if let id = v as? Int, id >= 0 && id <= maxID {
-                tokens[id] = piece
-                starts[id] = piece.hasPrefix("▁")
+            var maxID = -1
+            for (_, v) in vocab {
+                if let id = v as? Int, id > maxID {
+                    maxID = id
+                }
             }
-        }
-        self.idToToken = tokens
-        self.isWordStart = starts
-        self.vocabSize = maxID + 1
+            guard maxID >= 2 else {
+                throw EarlybirdError.invalidTokenizer("empty vocab")
+            }
+
+            var tokens = [String](repeating: "", count: maxID + 1)
+            for (piece, v) in vocab {
+                if let id = v as? Int, id >= 0 && id <= maxID {
+                    tokens[id] = piece
+                }
+            }
+            return tokens
+        })
     }
 
-    /// Initializer for unit testing without disk I/O.
+    /// The pieces by their ids, also for unit testing without disk I/O.
     public init(idToToken: [String]) {
         self.idToToken = idToToken
         self.isWordStart = idToToken.map { $0.hasPrefix("▁") }
@@ -509,7 +508,7 @@ public final class EarlybirdModel: @unchecked Sendable {
     public static let rotaryDim: Int = 32      // partial_rotary_factor = 0.8 * 40
     public static let bosTokenID: Int = 1
     public static let eosTokenID: Int = 2
-    /// Sliced to 1,024 frames (~20.48s max stream duration), saving ~3.9 MB vs full 4,096-frame table.
+    /// Only 1,024 frames (~20.48s) of the 4,096-frame table have a position of their own; later ones share the last.
     public static let maxPosEmb: Int = 1_024
 
     public let tokenizer: EarlybirdTokenizer
@@ -531,8 +530,8 @@ public final class EarlybirdModel: @unchecked Sendable {
 
     // Decoder
     public let embedTokens: EarlybirdPackedMatrix // [vocabSize, 320] (also tied to proj_out.weight)
-    let posEmb: [Float]                  // [posEmbFrames, 320] (<= 1024 frames)
-    let posEmbFrames: Int
+    let posEmb: EarlybirdPackedMatrix    // [4096, 320], a row unpacked for each new frame
+    let posEmbFrames: Int                // <= 1024
     let decoderLayers: [EarlybirdDecoderLayerWeights]
     let decoderNormWeight: [Float]       // [320] (no +1.0 offset)
 
@@ -628,7 +627,7 @@ public final class EarlybirdModel: @unchecked Sendable {
         self.ropeInvFreq = invFreq
 
         // Load packed Q4/Q8 & compact FP16 tensors directly without unpacking to FP32 (~-98.5 MB RAM!)
-        let rawTensors = try Self.loadPackedSafetensors(at: weightsURL)
+        let rawTensors = try autoreleasepool { try Self.loadPackedSafetensors(at: weightsURL) }
 
         func reqVec(_ key: String) throws -> [Float] {
             guard let t = rawTensors[key] else { throw EarlybirdError.missingTensor(key) }
@@ -657,12 +656,14 @@ public final class EarlybirdModel: @unchecked Sendable {
             return raw.map { $0 + 1.0 }
         }
 
-        func reqMat(_ key: String, rows: Int, cols: Int) throws -> EarlybirdPackedMatrix {
+        /// `rows` as many as the file has, if not given.
+        func reqMat(_ key: String, rows: Int? = nil, cols: Int) throws -> EarlybirdPackedMatrix {
             guard let t = rawTensors[key] else { throw EarlybirdError.missingTensor(key) }
             switch t {
             case .fp32(let arr):
-                return EarlybirdPackedMatrix(rows: rows, cols: cols, storage: .fp32(arr))
+                return EarlybirdPackedMatrix(rows: rows ?? arr.count / cols, cols: cols, storage: .fp32(arr))
             case .quantized(let bits, let qBytes, let scales, let zeros, let qRows, let qN, let numGroups, let groupSize, let totalCodes):
+                let rows = rows ?? qRows
                 if bits == 4 {
                     return EarlybirdPackedMatrix(
                         rows: rows,
@@ -731,14 +732,8 @@ public final class EarlybirdModel: @unchecked Sendable {
         self.encoderFinalNormGammaBaked = try reqBakedGamma("model.encoder.final_norm.gamma")
 
         self.embedTokens = try reqMat("model.decoder.embed_tokens.weight", rows: vocabSize, cols: d)
-        let posRaw = try reqVec("model.decoder.pos_emb.weight")
-        let maxElems = Self.maxPosEmb * d
-        if posRaw.count > maxElems {
-            self.posEmb = Array(posRaw.prefix(maxElems))
-        } else {
-            self.posEmb = posRaw
-        }
-        self.posEmbFrames = max(1, self.posEmb.count / d)
+        self.posEmb = try reqMat("model.decoder.pos_emb.weight", cols: d)
+        self.posEmbFrames = max(1, min(posEmb.rows, Self.maxPosEmb))
         self.decoderNormWeight = try reqVec("model.decoder.norm.weight")
 
         var decLayers: [EarlybirdDecoderLayerWeights] = []
@@ -2285,16 +2280,14 @@ public final class EarlybirdStream {
         let dLen = vDSP_Length(d)
 
         var normed = EarlybirdMath.applyLayerNorm(x, rows: N, dim: d, weight: model.encoderFinalNormGammaBaked, unitOffset: 0.0)
+        var position = [Float](repeating: 0, count: d)
         normed.withUnsafeMutableBufferPointer { nBuf in
-            model.posEmb.withUnsafeBufferPointer { pBuf in
-                guard let nBase = nBuf.baseAddress, let pBase = pBuf.baseAddress else { return }
-                let maxIdx = model.posEmbFrames - 1
-                for t in 0..<N {
-                    let posIdx = min(startPos + t, maxIdx)
-                    let dstPtr = nBase.advanced(by: t * d)
-                    let embPtr = pBase.advanced(by: posIdx * d)
-                    vDSP_vadd(dstPtr, 1, embPtr, 1, dstPtr, 1, dLen)
-                }
+            guard let nBase = nBuf.baseAddress else { return }
+            let maxIdx = model.posEmbFrames - 1
+            for t in 0..<N {
+                model.posEmb.dequantizeRow(min(startPos + t, maxIdx), into: &position, dstOffset: 0)
+                let dstPtr = nBase.advanced(by: t * d)
+                vDSP_vadd(dstPtr, 1, position, 1, dstPtr, 1, dLen)
             }
         }
 
