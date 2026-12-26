@@ -257,15 +257,44 @@ public final class EarlybirdTokenizer: @unchecked Sendable {
 
 // MARK: - Packed Quantized Weight Matrix (Group-128 Q4/Q8 + Fused GEMV & L2-Tiled GEMM)
 
-/// Compact quantized weight matrix kept packed in RAM (~17.5 MB total for Earlybird-29M vs ~116 MB FP32):
+/// Packed weight codes as they lie in the weights file. The file is mapped, not copied: its 16 MB are pages the Mac can drop
+/// when memory is short and read again when they are needed.
+public struct EarlybirdCodes: @unchecked Sendable {
+    private let file: NSData // never changed, which makes this safe to share
+    private let range: Range<Int>
+
+    init(file: NSData, range: Range<Int>) {
+        self.file = file
+        self.range = range
+    }
+
+    func withUnsafeBufferPointer<R>(_ body: (UnsafeBufferPointer<UInt8>) throws -> R) rethrows -> R {
+        try withExtendedLifetime(file) {
+            try body(UnsafeBufferPointer(rebasing: UnsafeRawBufferPointer(start: file.bytes, count: file.length).bindMemory(to: UInt8.self)[range]))
+        }
+    }
+}
+
+/// Compact quantized weight matrix kept packed (~17.5 MB total for Earlybird-29M vs ~116 MB FP32):
 /// - Preserves exact group-128 `Float(code) * scale + zero` dequantization math
 /// - Fused GEMV in C (`EarlybirdKernels`) for `rows <= 4` (zero FP32 unpack allocation, 8× lower memory bandwidth)
 /// - Reusable L2-tiled dequant buffer, filled by the same C code, feeding `cblas_sgemm` for larger `rows`
 public struct EarlybirdPackedMatrix: Sendable {
     public enum Storage: Sendable {
-        case q4(qBytes: [UInt8], scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
-        case q8(qBytes: [UInt8], scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
+        case q4(qBytes: EarlybirdCodes, scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
+        case q8(qBytes: EarlybirdCodes, scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
         case fp32([Float])
+
+        /// From codes that are not in a file.
+        static func q4(qBytes: [UInt8], scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int) -> Storage {
+            let codes = EarlybirdCodes(file: NSData(bytes: qBytes, length: qBytes.count), range: 0..<qBytes.count)
+            return .q4(qBytes: codes, scales: scales, zeros: zeros, qRows: qRows, qN: qN, numGroups: numGroups, groupSize: groupSize, totalCodes: totalCodes)
+        }
+
+        static func q8(qBytes: [UInt8], scales: [Float], zeros: [Float], qRows: Int, qN: Int, numGroups: Int, groupSize: Int, totalCodes: Int) -> Storage {
+            let codes = EarlybirdCodes(file: NSData(bytes: qBytes, length: qBytes.count), range: 0..<qBytes.count)
+            return .q8(qBytes: codes, scales: scales, zeros: zeros, qRows: qRows, qN: qN, numGroups: numGroups, groupSize: groupSize, totalCodes: totalCodes)
+        }
     }
 
     public let rows: Int    // outDim
@@ -496,7 +525,7 @@ struct EarlybirdDecoderLayerWeights {
     let fc2Bias: [Float]               // [320]
 }
 
-/// Immutable, thread-safe in-memory Earlybird-29M model weights + tokenizer (~17.5 MB packed Q4/Q8, loads in ~10 ms).
+/// Immutable, thread-safe Earlybird-29M model weights + tokenizer (~17.5 MB packed Q4/Q8, 16 of them mapped, loads in ~10 ms).
 public final class EarlybirdModel: @unchecked Sendable {
     public static let sampleRate: Int = 16_000
     public static let stepSamples: Int = 1_280 // 80 ms
@@ -783,11 +812,12 @@ public final class EarlybirdModel: @unchecked Sendable {
 
     private enum RawPackedTensor {
         case fp32([Float])
-        case quantized(bits: Int, qBytes: [UInt8], scales: [Float], zeros: [Float], rows: Int, n: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
+        case quantized(bits: Int, qBytes: EarlybirdCodes, scales: [Float], zeros: [Float], rows: Int, n: Int, numGroups: Int, groupSize: Int, totalCodes: Int)
     }
 
     private static func loadPackedSafetensors(at url: URL) throws -> [String: RawPackedTensor] {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let file = try NSData(contentsOf: url, options: .mappedIfSafe)
+        let data = file as Data
         guard data.count >= 8 else {
             throw EarlybirdError.invalidSafetensors("file shorter than 8 bytes")
         }
@@ -875,14 +905,11 @@ public final class EarlybirdModel: @unchecked Sendable {
                 let numGroups = sEntry.shape[1]
                 let scales = readF16(sEntry)
                 let zeros = readF16(zEntry)
-                let qPtr = basePtr.advanced(by: qEntry.start)
-                let qByteCount = qEntry.end - qEntry.start
                 let expectedCodes = (m["codes"] as? Int) ?? (rows * n)
-                let qBytes = Array(UnsafeBufferPointer(start: qPtr, count: qByteCount))
 
                 out[name] = .quantized(
                     bits: bits,
-                    qBytes: qBytes,
+                    qBytes: EarlybirdCodes(file: file, range: qEntry.start..<qEntry.end),
                     scales: scales,
                     zeros: zeros,
                     rows: rows,
@@ -1309,7 +1336,7 @@ public enum EarlybirdMath {
         rows: Int,
         inDim: Int,
         outDim: Int,
-        qBytes: [UInt8],
+        qBytes: EarlybirdCodes,
         scales: [Float],
         zeros: [Float],
         numGroups: Int,
@@ -1358,7 +1385,7 @@ public enum EarlybirdMath {
         rows: Int,
         inDim: Int,
         outDim: Int,
-        qBytes: [UInt8],
+        qBytes: EarlybirdCodes,
         scales: [Float],
         zeros: [Float],
         numGroups: Int,
