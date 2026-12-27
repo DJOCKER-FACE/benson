@@ -21,6 +21,8 @@ Models, voice, interface, privacy and the MCP server, in detail. This page is ab
 - **Shared voice data:** Control words, wake and endpoint timings, localized stop/confirm/cancel words (Spanish, French, German, Italian, Portuguese, Dutch) and golden test vectors live in `Resources/Shared/*.json`, so the macOS and Windows apps load the same data.
 - **Hardened MCP server (`Benson --mcp`):** Drive macOS from Claude Code, Codex or Grok Build (formerly Cursor) with `benson_*` tools (legacy `jarvis_*` aliases still accepted), covered by macOS PR CI. Steps that would need your yes are refused. Password managers and apps you hide are left out here too, but tabs on bank, payment and password manager sites are not yet: close them first.
 
+  See [MCP setup](mcp-setup.md) for T3 Code and other local clients.
+
 The Windows and Linux apps' equivalents are described in the [Windows README](../windows/README.md) and the [Linux README](../linux/README.md).
 
 ## Licenses

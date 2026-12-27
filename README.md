@@ -123,6 +123,7 @@ On the Mac, setup has a switch for automatic updates. It is on, and you can turn
 
 - [Guide](docs/guide.md): setup, costs, shortcuts, updates and troubleshooting
 - [How it works](docs/how-it-works.md): models, voice, privacy and the MCP server
+- [Use Benson with T3 Code or another MCP client](docs/mcp-setup.md) (Mac)
 - [Build from source](docs/building.md), and the [Windows](windows/README.md) and [Linux](linux/README.md) apps
 - Optional local click model: [Swooplet-Omni-2B](https://huggingface.co/kareemgameel/Swooplet-Omni-2B) by [Kareem Gameel](https://github.com/kareem-g)
 
