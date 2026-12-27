@@ -2,8 +2,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The inner loops of the wake-word recognizer, over its packed weights. They are the largest part of its work, and in C
-// they need about half the instructions of the same loops in Swift.
+// The inner loops of the wake-word recognizer: its packed weights and its attention. They are the largest part of its work,
+// and in C they need about half the instructions of the same loops in Swift.
 //
 // The results are the same bits with NEON and without: every step is rounded in the order written here.
 
@@ -32,3 +32,14 @@ void earlybird_unpack8(earlybird_weights weights, float *_Nonnull out);
 /// vectors would run over.
 void earlybird_multiply4(earlybird_weights weights, const float *_Nonnull input, const float *_Nonnull sums, size_t inputs, float *_Nonnull scratch, float *_Nonnull out);
 void earlybird_multiply8(earlybird_weights weights, const float *_Nonnull input, const float *_Nonnull sums, size_t inputs, float *_Nonnull scratch, float *_Nonnull out);
+
+/// Attention for one head of 40 numbers a frame, in the places of two calls of `cblas_sgemv`, in about half its time. The
+/// order of the additions is the one Accelerate was found to use on an M3 with macOS 26. It is written down nowhere, so
+/// compare before use (`EarlybirdMath.attentionFrames`). Without NEON both do nothing.
+///
+/// `scores[m * frames + f]` becomes `scale` times query `m` times the key of frame `f`. The queries are `stride` numbers
+/// apart, and `count` is 1 or 4. A query gets the same result alone as together with others.
+void earlybird_scores(const float *_Nonnull keys, size_t frames, const float *_Nonnull queries, size_t stride, size_t count, float scale, float *_Nonnull scores);
+/// The values of all frames times their weights, added up: 40 numbers for each of `count` rows of `frames` weights, `stride`
+/// apart in `out`.
+void earlybird_mix(const float *_Nonnull values, size_t frames, const float *_Nonnull weights, size_t count, float *_Nonnull out, size_t stride);

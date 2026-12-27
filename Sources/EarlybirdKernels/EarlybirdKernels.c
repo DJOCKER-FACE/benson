@@ -229,3 +229,85 @@ void earlybird_multiply8(earlybird_weights w, const float *restrict input, const
 #endif
     plain_rows(w, done, input, sums, inputs, 8, out);
 }
+
+// MARK: - Attention
+
+#if VECTORS
+// `rows` keys, a multiple of four, times `count` queries. The lanes of a product are added as pairs: (0 + 1) + (2 + 3).
+INLINE void score(const float *keys, size_t frames, const float *queries, size_t stride, const int rows, const int count, float scale, float *out) {
+    float32x4_t sum[4][16];
+    // Products of the first four columns, then fused, but the last four are rounded before they are added.
+    for (int m = 0; m < count; m++)
+        for (int r = 0; r < rows; r++) sum[m][r] = vmulq_f32(vld1q_f32(queries + m * stride), vld1q_f32(keys + 40 * r));
+    for (int c = 4; c < 36; c += 4)
+        for (int m = 0; m < count; m++)
+            for (int r = 0; r < rows; r++) sum[m][r] = vfmaq_f32(sum[m][r], vld1q_f32(queries + m * stride + c), vld1q_f32(keys + 40 * r + c));
+    for (int m = 0; m < count; m++)
+        for (int r = 0; r < rows; r++) sum[m][r] = vaddq_f32(sum[m][r], vmulq_f32(vld1q_f32(queries + m * stride + 36), vld1q_f32(keys + 40 * r + 36)));
+    for (int m = 0; m < count; m++)
+        for (int r = 0; r < rows; r += 4) {
+            const float32x4_t *s = sum[m] + r;
+            vst1q_f32(out + m * frames + r, vmulq_n_f32(vpaddq_f32(vpaddq_f32(s[0], s[1]), vpaddq_f32(s[2], s[3])), scale));
+        }
+}
+
+// A frame that is left over. If their number is odd, the last one adds its lanes as (0 + 2) + (1 + 3).
+static float score_one(const float *key, const float *query, float scale, int odd) {
+    float32x4_t sum = vmulq_f32(vld1q_f32(key), vld1q_f32(query));
+    for (int c = 4; c < 36; c += 4) sum = vfmaq_f32(sum, vld1q_f32(key + c), vld1q_f32(query + c));
+    sum = vaddq_f32(sum, vmulq_f32(vld1q_f32(key + 36), vld1q_f32(query + 36)));
+    const float32x4_t half = odd ? vaddq_f32(sum, vextq_f32(sum, sum, 2)) : vpaddq_f32(sum, sum);
+    return (vgetq_lane_f32(half, 0) + vgetq_lane_f32(half, 1)) * scale;
+}
+
+void earlybird_scores(const float *restrict keys, size_t frames, const float *restrict queries, size_t stride, size_t count, float scale, float *restrict scores) {
+    size_t f = 0;
+    if (count == 4) {
+        for (; f + 4 <= frames; f += 4) score(keys + 40 * f, frames, queries, stride, 4, 4, scale, scores + f);
+    } else {
+        for (; f + 16 <= frames; f += 16) score(keys + 40 * f, frames, queries, stride, 16, 1, scale, scores + f);
+        for (; f + 4 <= frames; f += 4) score(keys + 40 * f, frames, queries, stride, 4, 1, scale, scores + f);
+    }
+    for (; f < frames; f++)
+        for (size_t m = 0; m < count; m++) scores[m * frames + f] = score_one(keys + 40 * f, queries + m * stride, scale, frames % 2 && f + 1 == frames);
+}
+
+// `vectors` times four columns. The first `split` of the vectors are added up in two chains, the even and the odd frames.
+INLINE void mix(const float *values, size_t frames, const float *weights, const int count, const int vectors, const int split, float *out, size_t stride) {
+    float32x4_t sum[2][4][10];
+    for (int m = 0; m < count; m++)
+        for (int i = 0; i < vectors; i++) sum[0][m][i] = sum[1][m][i] = vdupq_n_f32(0);
+    size_t f = 0;
+    for (; f + 2 <= frames; f += 2)
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < vectors; i++) {
+                const float32x4_t v = vld1q_f32(values + 40 * (f + k) + 4 * i);
+                for (int m = 0; m < count; m++) {
+                    float32x4_t *s = &sum[i < split ? k : 0][m][i];
+                    *s = vfmaq_n_f32(*s, v, weights[m * frames + f + k]);
+                }
+            }
+    for (int m = 0; m < count; m++)
+        for (int i = 0; i < vectors; i++) {
+            if (f < frames) sum[0][m][i] = vfmaq_n_f32(sum[0][m][i], vld1q_f32(values + 40 * f + 4 * i), weights[m * frames + f]);
+            vst1q_f32(out + m * stride + 4 * i, i < split ? vaddq_f32(sum[0][m][i], sum[1][m][i]) : sum[0][m][i]);
+        }
+}
+
+void earlybird_mix(const float *restrict values, size_t frames, const float *restrict weights, size_t count, float *restrict out, size_t stride) {
+    const int two = frames > 409; // From here on Accelerate has two chains, but not for the last eight columns.
+    if (count == 4) {
+        // As many columns at a time as there are registers for four sums.
+        if (two) for (int c = 0; c < 32; c += 8) mix(values + c, frames, weights, 4, 2, 2, out + c, stride);
+        else for (int c = 0; c < 32; c += 16) mix(values + c, frames, weights, 4, 4, 0, out + c, stride);
+        mix(values + 32, frames, weights, 4, 2, 0, out + 32, stride);
+    } else if (two) {
+        mix(values, frames, weights, 1, 10, 8, out, stride);
+    } else {
+        mix(values, frames, weights, 1, 10, 0, out, stride);
+    }
+}
+#else
+void earlybird_scores(const float *keys, size_t frames, const float *queries, size_t stride, size_t count, float scale, float *scores) {}
+void earlybird_mix(const float *values, size_t frames, const float *weights, size_t count, float *out, size_t stride) {}
+#endif

@@ -1408,6 +1408,100 @@ public enum EarlybirdMath {
         }
     }
 
+    /// Up to how many frames the attention loops in C give the same bits as `cblas_sgemv` does on this Mac. Accelerate may
+    /// add in another order on another chip or macOS, so each length is tried here with random numbers, once (~5 ms).
+    static let attentionFrames: Int = {
+        let most = 1_230 // The M3 changes its order again after this.
+        let hd = EarlybirdModel.headDim
+        var seed: UInt32 = 1
+        let numbers = (0..<(most + 1) * hd).map { _ -> Float in
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return Float(Int32(bitPattern: seed)) / 0x1p31
+        }
+        var ours = [Float](repeating: 0, count: most)
+        var theirs = ours
+        for frames in 1...most {
+            for pass in 0..<2 {
+                numbers.withUnsafeBufferPointer { buf in
+                    guard let base = buf.baseAddress else { return }
+                    let other = base + most * hd // The query, or the last of the weights
+                    if pass == 0 {
+                        earlybird_scores(base, frames, other, hd, 1, attentionScale, &ours)
+                        accelerateScores(base, frames: frames, query: other, into: &theirs)
+                    } else {
+                        earlybird_mix(base, frames, other + hd - frames, 1, &ours, hd)
+                        accelerateMix(base, frames: frames, weights: other + hd - frames, into: &theirs)
+                    }
+                }
+                let count = pass == 0 ? frames : hd
+                guard memcmp(ours, theirs, count * MemoryLayout<Float>.stride) == 0 else { return frames - 1 }
+            }
+        }
+        return most
+    }()
+
+    private static let attentionScale = 1.0 / sqrtf(Float(EarlybirdModel.headDim))
+
+    /// `scores[m * frames + f]`: how well query `m` fits the key of frame `f`. The queries are `stride` numbers apart, one or four.
+    static func attentionScores(
+        _ keys: UnsafePointer<Float>,
+        frames: Int,
+        queries: UnsafePointer<Float>,
+        stride: Int,
+        count: Int,
+        into scores: UnsafeMutablePointer<Float>
+    ) {
+        if frames <= attentionFrames {
+            earlybird_scores(keys, frames, queries, stride, count, attentionScale, scores)
+        } else {
+            for m in 0..<count {
+                accelerateScores(keys, frames: frames, query: queries + m * stride, into: scores + m * frames)
+            }
+        }
+    }
+
+    /// The values of all frames, each times its weight, for each of the rows of `frames` weights.
+    static func attentionMix(
+        _ values: UnsafePointer<Float>,
+        frames: Int,
+        weights: UnsafePointer<Float>,
+        count: Int,
+        into out: UnsafeMutablePointer<Float>,
+        stride: Int
+    ) {
+        if frames <= attentionFrames {
+            earlybird_mix(values, frames, weights, count, out, stride)
+        } else {
+            for m in 0..<count {
+                accelerateMix(values, frames: frames, weights: weights + m * frames, into: out + m * stride)
+            }
+        }
+    }
+
+    private static func accelerateScores(_ keys: UnsafePointer<Float>, frames: Int, query: UnsafePointer<Float>, into scores: UnsafeMutablePointer<Float>) {
+        let hd = Int32(EarlybirdModel.headDim)
+        cblas_sgemv(CblasRowMajor, CblasNoTrans, Int32(frames), hd, attentionScale, keys, hd, query, 1, 0.0, scores, 1)
+    }
+
+    private static func accelerateMix(_ values: UnsafePointer<Float>, frames: Int, weights: UnsafePointer<Float>, into out: UnsafeMutablePointer<Float>) {
+        let hd = Int32(EarlybirdModel.headDim)
+        cblas_sgemv(CblasRowMajor, CblasTrans, Int32(frames), hd, 1.0, values, hd, weights, 1, 0.0, out, 1)
+    }
+
+    static func softmaxInPlace(_ x: UnsafeMutablePointer<Float>, count: Int) {
+        let len = vDSP_Length(count)
+        var count32 = Int32(count)
+        var maxS: Float = 0
+        vDSP_maxv(x, 1, &maxS, len)
+        var negMax = -maxS
+        vDSP_vsadd(x, 1, &negMax, x, 1, len)
+        vvexpf(x, x, &count32)
+        var sumExp: Float = 0
+        vDSP_sve(x, 1, &sumExp, len)
+        var invSum = 1.0 / max(sumExp, 1e-12)
+        vDSP_vsmul(x, 1, &invSum, x, 1, len)
+    }
+
     /// Vectorized Accelerate argmax + exact softmax probability of the winning token (`vDSP_maxvi` + `vvexpf` + `vDSP_sve`).
     public static func argmaxAndProb(
         _ logits: UnsafePointer<Float>,
@@ -2302,15 +2396,48 @@ public final class EarlybirdStream {
         }
     }
 
+    /// Attention of every row of `queries`, [rows, 320], to the first `frames` keys and values of `kv`, or to one more with
+    /// each row.
+    private func attend(
+        _ queries: UnsafePointer<Float>,
+        rows: Int,
+        to kv: HeadKV,
+        frames: Int,
+        oneMoreEachRow: Bool,
+        into out: UnsafeMutablePointer<Float>
+    ) {
+        let d = EarlybirdModel.hiddenSize
+        let hd = EarlybirdModel.headDim
+        // Four rows at a time are faster, but they have to see the same frames.
+        let together = oneMoreEachRow || rows < 4 ? 1 : 4
+        workspace.ensureScoresCapacity(together * (frames + rows))
+        workspace.scores.withUnsafeMutableBufferPointer { scBuf in
+            guard let scBase = scBuf.baseAddress else { return }
+            for head in 0..<EarlybirdModel.numHeads {
+                guard let keys = kv.k[head].start, let values = kv.v[head].start else { return }
+                var row = 0
+                while row < rows {
+                    let count = rows - row >= together ? together : 1
+                    let seen = oneMoreEachRow ? frames + row : frames
+                    let offset = row * d + head * hd
+                    EarlybirdMath.attentionScores(keys, frames: seen, queries: queries + offset, stride: d, count: count, into: scBase)
+                    for m in 0..<count {
+                        EarlybirdMath.softmaxInPlace(scBase + m * seen, count: seen)
+                    }
+                    EarlybirdMath.attentionMix(values, frames: seen, weights: scBase, count: count, into: out + offset, stride: d)
+                    row += count
+                }
+            }
+        }
+    }
+
     /// The logits after each of `ids`, [ids.count, vocabSize]. They last until the next call.
     private func runDecoder(ids: [Int], pos0: Int) -> UnsafeMutablePointer<Float> {
         let L = ids.count
         let d = EarlybirdModel.hiddenSize
         let H = EarlybirdModel.numHeads
         let hd = EarlybirdModel.headDim
-        let hd32 = Int32(hd)
         let rotaryPairs = EarlybirdModel.rotaryDim / 2
-        let scale = 1.0 / sqrtf(Float(hd))
         let ldLen = vDSP_Length(L * d)
 
         ensureRoPE(upTo: pos0 + L)
@@ -2344,55 +2471,9 @@ public final class EarlybirdStream {
                 }
             }
             decCache[i].appendFlatProjected(kFlat: K, vFlat: V, frames: L, numHeads: H, headDim: hd)
-            let totalK = decCache[i].len
 
             var selfOut = [Float](repeating: 0, count: L * d)
-            workspace.ensureScoresCapacity(totalK)
-
-            Q.withUnsafeBufferPointer { qBuf in
-                selfOut.withUnsafeMutableBufferPointer { oBuf in
-                    workspace.scores.withUnsafeMutableBufferPointer { scBuf in
-                        guard let qBase = qBuf.baseAddress,
-                              let oBase = oBuf.baseAddress,
-                              let scBase = scBuf.baseAddress else { return }
-
-                        for head in 0..<H {
-                            let hOff = head * hd
-                            guard let hkPtr = decCache[i].k[head].start, let hvPtr = decCache[i].v[head].start else { return }
-                            for qi in 0..<L {
-                                let validK = pastLen + qi + 1
-                                var validK32 = Int32(validK)
-                                let validKVLen = vDSP_Length(validK)
-                                let qPtr = qBase.advanced(by: qi * d + hOff)
-                                cblas_sgemv(
-                                    CblasRowMajor, CblasNoTrans,
-                                    validK32, hd32,
-                                    scale, hkPtr, hd32,
-                                    qPtr, 1,
-                                    0.0, scBase, 1
-                                )
-                                var maxS: Float = 0
-                                vDSP_maxv(scBase, 1, &maxS, validKVLen)
-                                var negMax = -maxS
-                                vDSP_vsadd(scBase, 1, &negMax, scBase, 1, validKVLen)
-                                vvexpf(scBase, scBase, &validK32)
-                                var sumExp: Float = 0
-                                vDSP_sve(scBase, 1, &sumExp, validKVLen)
-                                var invSum = 1.0 / max(sumExp, 1e-12)
-                                vDSP_vsmul(scBase, 1, &invSum, scBase, 1, validKVLen)
-
-                                cblas_sgemv(
-                                    CblasRowMajor, CblasTrans,
-                                    validK32, hd32,
-                                    1.0, hvPtr, hd32,
-                                    scBase, 1,
-                                    0.0, oBase.advanced(by: qi * d + hOff), 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            attend(Q, rows: L, to: decCache[i], frames: pastLen + 1, oneMoreEachRow: true, into: &selfOut)
 
             let selfProj = EarlybirdMath.linearPacked(selfOut, rows: L, inDim: d, weight: layer.selfOProj, workspace: workspace)
             selfProj.withUnsafeBufferPointer { pBuf in
@@ -2409,50 +2490,7 @@ public final class EarlybirdStream {
             let encLen = cross[i].len
             var crossOut = [Float](repeating: 0, count: L * d)
             if encLen > 0 {
-                workspace.ensureScoresCapacity(encLen)
-                var encLen32 = Int32(encLen)
-                let encVLen = vDSP_Length(encLen)
-                Qc.withUnsafeBufferPointer { qBuf in
-                    crossOut.withUnsafeMutableBufferPointer { oBuf in
-                        workspace.scores.withUnsafeMutableBufferPointer { scBuf in
-                            guard let qBase = qBuf.baseAddress,
-                                  let oBase = oBuf.baseAddress,
-                                  let scBase = scBuf.baseAddress else { return }
-
-                            for head in 0..<H {
-                                let hOff = head * hd
-                                guard let ekPtr = cross[i].k[head].start, let evPtr = cross[i].v[head].start else { return }
-                                for qi in 0..<L {
-                                    let qPtr = qBase.advanced(by: qi * d + hOff)
-                                    cblas_sgemv(
-                                        CblasRowMajor, CblasNoTrans,
-                                        encLen32, hd32,
-                                        scale, ekPtr, hd32,
-                                        qPtr, 1,
-                                        0.0, scBase, 1
-                                    )
-                                    var maxS: Float = 0
-                                    vDSP_maxv(scBase, 1, &maxS, encVLen)
-                                    var negMax = -maxS
-                                    vDSP_vsadd(scBase, 1, &negMax, scBase, 1, encVLen)
-                                    vvexpf(scBase, scBase, &encLen32)
-                                    var sumExp: Float = 0
-                                    vDSP_sve(scBase, 1, &sumExp, encVLen)
-                                    var invSum = 1.0 / max(sumExp, 1e-12)
-                                    vDSP_vsmul(scBase, 1, &invSum, scBase, 1, encVLen)
-
-                                    cblas_sgemv(
-                                        CblasRowMajor, CblasTrans,
-                                        encLen32, hd32,
-                                        1.0, evPtr, hd32,
-                                        scBase, 1,
-                                        0.0, oBase.advanced(by: qi * d + hOff), 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                attend(Qc, rows: L, to: cross[i], frames: encLen, oneMoreEachRow: false, into: &crossOut)
             }
 
             let crossProj = EarlybirdMath.linearPacked(crossOut, rows: L, inDim: d, weight: layer.encOProj, workspace: workspace)
