@@ -28,6 +28,7 @@ void earlybird_unpack8(earlybird_weights weights, float *_Nonnull out);
 /// added from the first to the last. The group then counts `lanes * scale + zero * sum`, where `sums[g * 4 + m]` is the sum
 /// of group `g` of input `m`.
 ///
-/// For 4 bits the inputs come split into their even and odd columns, `inputs` x `cols / 2` each, and `cols` is even.
-void earlybird_multiply4(earlybird_weights weights, const float *_Nonnull even, const float *_Nonnull odd, const float *_Nonnull sums, size_t inputs, float *_Nonnull out);
-void earlybird_multiply8(earlybird_weights weights, const float *_Nonnull input, const float *_Nonnull sums, size_t inputs, float *_Nonnull out);
+/// `scratch` has room for `inputs` x `cols` numbers. For 4 bits `cols` is even. The inputs are far below 2^100, or the
+/// vectors would run over.
+void earlybird_multiply4(earlybird_weights weights, const float *_Nonnull input, const float *_Nonnull sums, size_t inputs, float *_Nonnull scratch, float *_Nonnull out);
+void earlybird_multiply8(earlybird_weights weights, const float *_Nonnull input, const float *_Nonnull sums, size_t inputs, float *_Nonnull scratch, float *_Nonnull out);

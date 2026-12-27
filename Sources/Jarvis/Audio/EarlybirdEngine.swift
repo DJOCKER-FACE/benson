@@ -431,8 +431,7 @@ final class EarlybirdMemory {
 /// Reusable per-stream scratch workspace eliminating per-step allocations for logits, fused GEMV, L2-tiled GEMM, and softmax.
 public final class EarlybirdWorkspace {
     var tileBuf: [Float] = []
-    var xEven: [Float] = []
-    var xOdd: [Float] = []
+    var xScratch: [Float] = []
     var xGroupSum: [Float] = [] // [numGroups, 4], one column per input row
     var scores: [Float] = []
     var expBuf: [Float] = []
@@ -467,12 +466,9 @@ public final class EarlybirdWorkspace {
     }
 
     @inline(__always)
-    func ensureGEMVScratch(rows: Int, halfIn: Int, numGroups: Int) {
-        if xEven.count < rows * halfIn {
-            xEven = [Float](repeating: 0, count: rows * halfIn)
-        }
-        if xOdd.count < rows * halfIn {
-            xOdd = [Float](repeating: 0, count: rows * halfIn)
+    func ensureGEMVScratch(rows: Int, inDim: Int, numGroups: Int) {
+        if xScratch.count < rows * inDim {
+            xScratch = [Float](repeating: 0, count: rows * inDim)
         }
         if xGroupSum.count < 4 * numGroups {
             xGroupSum = [Float](repeating: 0, count: 4 * numGroups)
@@ -655,7 +651,7 @@ public final class EarlybirdModel: @unchecked Sendable {
         }
         self.ropeInvFreq = invFreq
 
-        // Load packed Q4/Q8 & compact FP16 tensors directly without unpacking to FP32 (~-98.5 MB RAM!)
+        // Packed Q4/Q8 tensors are never unpacked to FP32 as a whole (~-98.5 MB RAM!), and their codes stay in the mapped file
         let rawTensors = try autoreleasepool { try Self.loadPackedSafetensors(at: weightsURL) }
 
         func reqVec(_ key: String) throws -> [Float] {
@@ -1283,7 +1279,8 @@ public enum EarlybirdMath {
                 && (inDim & 1) == 0
                 && (groupSize & 1) == 0
             if canFuse {
-                fusedQ4GEMV(
+                fusedGEMV(
+                    bits: 4,
                     x: x,
                     rows: rows,
                     inDim: inDim,
@@ -1306,7 +1303,8 @@ public enum EarlybirdMath {
                 && qN == inDim
                 && totalCodes >= outDim * inDim
             if canFuse {
-                fusedQ8GEMV(
+                fusedGEMV(
+                    bits: 8,
                     x: x,
                     rows: rows,
                     inDim: inDim,
@@ -1328,10 +1326,10 @@ public enum EarlybirdMath {
         }
     }
 
-    /// Fused Q4 group-128 GEMV (`rows <= 4`):
-    /// Exploits `sum_c x[c] * (code * s + z) = s * sum_c(x[c] * code) + z * sum_c(x[c])`
-    /// with pre-split even/odd input columns, so that both halves of a packed byte line up with their inputs.
-    private static func fusedQ4GEMV(
+    /// Fused group-128 GEMV (`rows <= 4`) straight from the packed Q4 or Q8 codes:
+    /// Exploits `sum_c x[c] * (code * s + z) = s * sum_c(x[c] * code) + z * sum_c(x[c])`.
+    private static func fusedGEMV(
+        bits: Int,
         x: UnsafePointer<Float>,
         rows: Int,
         inDim: Int,
@@ -1344,68 +1342,24 @@ public enum EarlybirdMath {
         workspace ws: EarlybirdWorkspace,
         out: UnsafeMutablePointer<Float>
     ) {
-        let halfIn = inDim >> 1
-        ws.ensureGEMVScratch(rows: rows, halfIn: halfIn, numGroups: numGroups)
+        ws.ensureGEMVScratch(rows: rows, inDim: inDim, numGroups: numGroups)
         sumGroups(of: x, rows: rows, inDim: inDim, numGroups: numGroups, groupSize: groupSize, into: &ws.xGroupSum)
 
-        // Pre-split X into even/odd columns ONCE for all outDim rows
-        ws.xEven.withUnsafeMutableBufferPointer { xeBuf in
-            ws.xOdd.withUnsafeMutableBufferPointer { xoBuf in
-                guard let xePtr = xeBuf.baseAddress, let xoPtr = xoBuf.baseAddress else { return }
-                for m in 0..<rows {
-                    let xRow = x.advanced(by: m * inDim)
-                    let xeRow = xePtr.advanced(by: m * halfIn)
-                    let xoRow = xoPtr.advanced(by: m * halfIn)
-                    for k in 0..<halfIn {
-                        xeRow[k] = xRow[k << 1]
-                        xoRow[k] = xRow[(k << 1) + 1]
+        qBytes.withUnsafeBufferPointer { qBuf in
+            scales.withUnsafeBufferPointer { sBuf in
+                zeros.withUnsafeBufferPointer { zBuf in
+                    guard let qPtr = qBuf.baseAddress,
+                          let sPtr = sBuf.baseAddress,
+                          let zPtr = zBuf.baseAddress else { return }
+                    let weights = earlybird_weights(
+                        codes: qPtr, scales: sPtr, zeros: zPtr,
+                        rows: outDim, cols: inDim, groups: numGroups, group: groupSize
+                    )
+                    if bits == 4 {
+                        earlybird_multiply4(weights, x, ws.xGroupSum, rows, &ws.xScratch, out)
+                    } else {
+                        earlybird_multiply8(weights, x, ws.xGroupSum, rows, &ws.xScratch, out)
                     }
-                }
-            }
-        }
-
-        qBytes.withUnsafeBufferPointer { qBuf in
-            scales.withUnsafeBufferPointer { sBuf in
-                zeros.withUnsafeBufferPointer { zBuf in
-                    guard let qPtr = qBuf.baseAddress,
-                          let sPtr = sBuf.baseAddress,
-                          let zPtr = zBuf.baseAddress else { return }
-                    earlybird_multiply4(earlybird_weights(
-                        codes: qPtr, scales: sPtr, zeros: zPtr,
-                        rows: outDim, cols: inDim, groups: numGroups, group: groupSize
-                    ), ws.xEven, ws.xOdd, ws.xGroupSum, rows, out)
-                }
-            }
-        }
-    }
-
-    /// Fused Q8 group-128 GEMV (`rows <= 4`).
-    private static func fusedQ8GEMV(
-        x: UnsafePointer<Float>,
-        rows: Int,
-        inDim: Int,
-        outDim: Int,
-        qBytes: EarlybirdCodes,
-        scales: [Float],
-        zeros: [Float],
-        numGroups: Int,
-        groupSize: Int,
-        workspace ws: EarlybirdWorkspace,
-        out: UnsafeMutablePointer<Float>
-    ) {
-        ws.ensureGEMVScratch(rows: rows, halfIn: 0, numGroups: numGroups)
-        sumGroups(of: x, rows: rows, inDim: inDim, numGroups: numGroups, groupSize: groupSize, into: &ws.xGroupSum)
-
-        qBytes.withUnsafeBufferPointer { qBuf in
-            scales.withUnsafeBufferPointer { sBuf in
-                zeros.withUnsafeBufferPointer { zBuf in
-                    guard let qPtr = qBuf.baseAddress,
-                          let sPtr = sBuf.baseAddress,
-                          let zPtr = zBuf.baseAddress else { return }
-                    earlybird_multiply8(earlybird_weights(
-                        codes: qPtr, scales: sPtr, zeros: zPtr,
-                        rows: outDim, cols: inDim, groups: numGroups, group: groupSize
-                    ), x, ws.xGroupSum, rows, out)
                 }
             }
         }
@@ -2653,7 +2607,7 @@ private enum EarlybirdStreamEvent: Sendable {
 /// - Realtime audio tap yields lock-free, strictly chronological `[Float]` chunks without spawning per-chunk tasks.
 /// - `awaitFinish(...)` registers continuations in an actor-owned array drained on `unload()` / cancel so
 ///   `CheckedContinuation` can NEVER hang forever in `.thinking`.
-/// - `unload()` immediately frees packed weights back to macOS.
+/// - `unload()` immediately frees everything and unmaps the packed weights.
 private actor EarlybirdModelWorker {
     private var model: EarlybirdModel?
     private var stream: EarlybirdStream?
@@ -2797,7 +2751,7 @@ private actor EarlybirdModelWorker {
 
 /// Native Swift + Apple Accelerate `Earlybird-29M` predictive streaming STT controller:
 /// - Streams 80 ms chunks with `−90 ms` predictive word emissions, per-word confidence, and gated next-2-word guesses.
-/// - Zero Python runtime, zero external downloads (bundled 17 MB weights kept packed in RAM -> ~17.5 MB footprint!).
+/// - Zero Python runtime, zero external downloads (bundled 17 MB weights, read where they lie in their file).
 /// - Earlybird hears the wake word and shows the live preview only. Every command is heard again, whole, by the voice
 ///   pack (Parakeet v2 for English) during the end-of-speech wait: Earlybird alone has 16-62% word errors (the speech tests).
 @MainActor
@@ -3117,7 +3071,7 @@ public final class EarlybirdLocalSTT {
         true
     }
 
-    /// Load weights into RAM on a background thread (~45 ms) and start the FIFO streaming loop.
+    /// Load the model on a background thread (~10 ms) and start the FIFO streaming loop.
     public func startStreaming(onUpdate: @escaping @MainActor @Sendable (EarlybirdUpdate) -> Void) async -> Bool {
         guard Self.isAvailableOnDisk() else { return false }
 
