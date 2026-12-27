@@ -415,16 +415,23 @@ public struct EarlybirdPackedMatrix: Sendable {
 final class EarlybirdMemory {
     let start: UnsafeMutablePointer<Float>
     let count: Int
+    private let pages: UnsafeMutableRawPointer
+    private let size: Int
 
     init(count: Int) {
-        let pages = mmap(nil, count * MemoryLayout<Float>.stride, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+        // 32 bytes into a page, where a large Swift array has its first number. For speech of more than 46 s, the last bits
+        // of what Accelerate makes of it depend on the place within 256 bytes.
+        let first = 32
+        size = first + count * MemoryLayout<Float>.stride
+        let pages = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
         guard let pages, pages != MAP_FAILED else { fatalError("No memory for the wake word") }
-        self.start = pages.bindMemory(to: Float.self, capacity: count)
+        self.pages = pages
+        self.start = (pages + first).bindMemory(to: Float.self, capacity: count)
         self.count = count
     }
 
     deinit {
-        munmap(start, count * MemoryLayout<Float>.stride)
+        munmap(pages, size)
     }
 }
 
@@ -1573,7 +1580,8 @@ public final class EarlybirdStream {
             mostElements = max(mostElements, targetFrames * headDim)
             guard mostElements > (k.first?.capacity ?? 0) else { return }
             // Room for 20 s at once, after which listening starts over: only a longer command ever has to move.
-            let room = max(1_104, 2 * targetFrames) * headDim
+            // Whole 256 bytes, so that every head starts at the same place within them (see `EarlybirdMemory`).
+            let room = (max(1_104, 2 * targetFrames) * headDim + 63) / 64 * 64
             let next = EarlybirdMemory(count: 2 * k.count * room)
             let used = len * headDim * MemoryLayout<Float>.size
             for h in 0..<k.count {

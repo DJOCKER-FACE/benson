@@ -227,6 +227,7 @@ final class EarlybirdMemoryTests: XCTestCase {
                         all.withUnsafeBufferPointer { memcmp(head.start! + frame * headDim, $0.baseAddress! + frame * d + h * headDim, 4 * headDim) == 0 }
                     }
                     XCTAssertTrue(same, what)
+                    XCTAssertEqual(UInt(bitPattern: head.start!) % 256, 32, "Accelerate gives other bits for long speech anywhere else")
                 }
             }
         }
