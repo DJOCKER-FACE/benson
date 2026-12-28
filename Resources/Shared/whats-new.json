@@ -1,6 +1,6 @@
 {
   "comment": "What the next release brings, for the people who use Benson: one to four short lines for each system, in plain words. The app shows them once after the update, and the release signs them into benson-update.json for copies that ask before they update. `important` is one sentence about what this update mends when it should not wait, and empty for every other release. `version` has to be the version that is released.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "important": "",
   "mac": [
     "Looks things up in the corner while you carry on: “in the background, find out when the next SpaceX launch is”",

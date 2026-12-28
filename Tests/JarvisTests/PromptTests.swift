@@ -70,8 +70,22 @@ final class PromptTests: XCTestCase {
         func ops(_ all: [String: Any]) throws -> [String] { try XCTUnwrap((all["op"] as? [String: Any])?["enum"] as? [String]) }
         let step = try steps(top), myStep = try steps(mine)
         XCTAssertEqual(Set(step.keys).subtracting(myStep.keys), [])
-        XCTAssertEqual(try Set(ops(step)).subtracting(ops(myStep)), [])
-        XCTAssertTrue(about(myStep, "op")?.hasPrefix(about(step, "op") ?? "?") == true, "the Mac's own tools are named after the others")
+        // Showing a file is the one step with a name of its own on each system.
+        let named = ["show_in_folder": "reveal_in_finder"]
+        XCTAssertEqual(try Set(ops(step).map { named[$0] ?? $0 }).subtracting(ops(myStep)), [])
+
+        // What a step does is said in the same words. The Mac says more, in an order of its own, and only lists what needs no words.
+        func sentences(_ text: String) throws -> [String] {
+            let gap = try NSRegularExpression(pattern: "(?<=[.)]) (?=[`A-Z])")
+            return gap.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n").components(separatedBy: "\n")
+        }
+        let everySystem = try sentences(XCTUnwrap(about(step, "op"))), onTheMac = try XCTUnwrap(about(myStep, "op")), listed = "`create_folder`, `move_file` and `show_in_folder` (opens the file manager with it) work with files."
+        XCTAssertGreaterThan(everySystem.count, 10)
+        XCTAssertTrue(everySystem.contains(listed))
+        for name in ["create_folder", "move_file", "reveal_in_finder"] { XCTAssertTrue(onTheMac.contains("`\(name)`"), name) }
+        for sentence in everySystem where sentence != listed {
+            XCTAssertTrue(onTheMac.contains(sentence.replacingOccurrences(of: "the computer's sound", with: "the Mac's sound")), sentence)
+        }
     }
 
     /// Some hosts of open models let made-up names through otherwise, and the step is lost.
