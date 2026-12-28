@@ -8,7 +8,7 @@ namespace Benson.Core.Brain;
 /// Puts a date or a time into a field whose app is in front: each part by itself and key by key, in whatever order the
 /// field has them. The field then says itself what it holds, because some say yes to a value and leave everything as it was.
 /// </summary>
-internal sealed partial class DateWriter
+internal sealed class DateWriter
 {
     private readonly IAccessibilityEngine _app;
     private readonly IInputInjector _input;
@@ -35,12 +35,7 @@ internal sealed partial class DateWriter
         if (app.ReadDate(field) is not { } reading) return new(false, $"{what} is gone");
         if (reading.Problem is { } why) return new(false, why);
         var writer = new DateWriter(app, input, clock, field, text, wanted, likely, what);
-        return reading.Way switch
-        {
-            DateWay.Text => await writer.AsTextAsync(reading, ct).ConfigureAwait(false),
-            DateWay.Keys => await writer.ByKeysAsync(ct).ConfigureAwait(false),
-            _ => await writer.IntoBoxesAsync(reading, ct).ConfigureAwait(false)
-        };
+        return await writer.IntoBoxesAsync(reading, ct).ConfigureAwait(false);
     }
 
     /// <summary>The date field among these that has the keyboard, for a date that is typed without saying where.</summary>
@@ -64,8 +59,6 @@ internal sealed partial class DateWriter
         }
         return true;
     }
-
-    // ---------------- a box for each part ----------------
 
     private DateBox? Box(int at) => _app.ReadDate(_field) is { Problem: null } now && at < now.Boxes.Count ? now.Boxes[at] : null;
 
@@ -229,20 +222,4 @@ internal sealed partial class DateWriter
         _halfWord = Box(box)?.Text;
         return true;
     }
-
-    // ---------------- the date as a text ----------------
-
-    /// <summary>It is written with the year first, which means the same everywhere. The field shows it in its own way.</summary>
-    private async Task<ToolExecResult> AsTextAsync(DateReading before, CancellationToken ct)
-    {
-        if (_wanted.Day?.Day is null) return NotADate();
-        var day = _wanted with { Time = null };
-        _app.SetDate(_field, day.Text);
-        bool ok = await WaitsAsync(DateField.TellsMs, () => _app.ReadDate(_field)?.Whole is { } now && Says(now, before.Whole), ct).ConfigureAwait(false);
-        return new(ok, DateField.NativeDetail(_what, day, ok));
-    }
-
-    /// <summary>One that has not changed can only be right when it reads so in the likely order: "05/07/2027" could be the old date.</summary>
-    private bool Says(string now, string? before) =>
-        WrittenDate.Read(now, _likely)?.Day == _wanted.Day || (now != before && DateField.Orders(_likely).Any(order => WrittenDate.Read(now, order)?.Day == _wanted.Day));
 }

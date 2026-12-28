@@ -220,7 +220,7 @@ public class DateFieldTests
     [Test]
     public void TheListSaysWhatAFieldHolds()
     {
-        static string? Shown(string? whole, params DateBox[] boxes) => DateField.Shown(new DateReading(DateWay.Boxes, whole, boxes), American);
+        static string? Shown(string? whole, params DateBox[] boxes) => DateField.Shown(new DateReading(whole, boxes), American);
         Assert.That(Shown("2027-07-05T14:30"), Is.EqualTo("2027-07-05 14:30"));
         Assert.That(Shown("", DayFirst), Is.Null);
         Assert.That(Shown("", Box(1, 31, 5), Box(1, 12), Box(1, 275760, 2027)), Is.Null, "not complete");

@@ -95,12 +95,11 @@ internal sealed class ScriptedApp(ITestClock clock) : IAccessibilityEngine
         clock.Pass(3);
         return DateIn(field)?.Read(clock.NowMs);
     }
-    public void FocusDate(AXNodeSnapshot field, int? box)
+    public void FocusDate(AXNodeSnapshot field, int box)
     {
         foreach (var other in Dates.Values) other.HasKeyboard = false;
         DateIn(field)?.Focus(box);
     }
-    public void SetDate(AXNodeSnapshot field, string text) => DateIn(field)?.SetText(text);
 
     /// <summary>Whether a control takes a value when the app is asked to set it.</summary>
     public Func<AXNodeSnapshot, bool>? TakesValues { get; set; }

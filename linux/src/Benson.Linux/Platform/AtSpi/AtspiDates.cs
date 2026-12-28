@@ -55,7 +55,7 @@ internal static class AtspiDates
     }
 
     internal static DateReading Of(IEnumerable<AtspiDateBox> boxes, ulong states) =>
-        new(DateWay.Boxes, null, [.. boxes.Select(BoxOf)]) { HasKeyboard = AtspiState.Has(states, AtspiState.Focused) };
+        new(null, [.. boxes.Select(BoxOf)]) { HasKeyboard = AtspiState.Has(states, AtspiState.Focused) };
 
     private static DateBox BoxOf(AtspiDateBox box)
     {

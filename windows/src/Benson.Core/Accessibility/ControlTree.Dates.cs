@@ -10,17 +10,15 @@ public static partial class ControlTree
     /// <remarks>
     /// Chrome and Edge: a field or a group with a value, which is the whole date, and in it a number field for each part that
     /// tells which numbers it takes. Firefox: a group without a value, and the browser itself has marked each box in it.
-    /// Windows' own programs: by the class of the control.
+    /// The date pickers of Windows programs are none of these, and stay what they are.
     /// </remarks>
     public static DateReading? DateOf(ControlNode n)
     {
-        if (n.ClassName.Contains("SysDateTimePick32", StringComparison.OrdinalIgnoreCase)) return new(DateWay.Keys, n.Value, []) { HasKeyboard = n.HasFocus };
-        if (n is { Type: UiaType.Custom, ClassName: "DatePicker", Value: { } text }) return new(DateWay.Text, text, []) { HasKeyboard = n.All().Any(c => c.HasFocus) };
         if (n.Type is not (UiaType.Edit or UiaType.Group) || n.Children.Count == 0) return null;
         bool isGecko = n.Children.Exists(IsGeckoBox);
         if (!isGecko && n.Value is null) return null;
         List<DateBox> boxes = [.. DateBoxesOf(n).Select(b => BoxOf(b, isGecko))];
-        return DateField.IsMadeOf(boxes, isMarked: isGecko) ? new(DateWay.Boxes, isGecko ? null : n.Value, boxes) { HasKeyboard = n.HasFocus } : null;
+        return DateField.IsMadeOf(boxes, isMarked: isGecko) ? new(isGecko ? null : n.Value, boxes) { HasKeyboard = n.HasFocus } : null;
     }
 
     /// <summary>The boxes of a date field, in the order in which they stand.</summary>

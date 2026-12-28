@@ -143,7 +143,7 @@ internal static partial class Uia
             IsPassword = e.CachedIsPassword != 0,
             IsDialog = Get(e, IsDialog) is true,
             IsModal = type == UiaType.Window && Get(e, IsWindowModal) is true,
-            Value = OldDateIn(e) ?? Get(e, Value) as string,
+            Value = Get(e, Value) as string,
             IsReadOnly = Get(e, ValueIsReadOnly) as bool?,
             IsOn = Get(e, ToggleState) is int toggle and (0 or 1) ? toggle == 1 : null,
             IsSelected = Get(e, IsSelected) as bool?,
@@ -163,10 +163,6 @@ internal static partial class Uia
         try { return e.GetCurrentPropertyValue(Smallest) is double min && e.GetCurrentPropertyValue(Largest) is double max && double.IsFinite(min) && double.IsFinite(max) ? (min, max) : null; }
         catch { return null; } // the window is read without it
     }
-
-    /// <summary>What the date picker of an older program shows. It is the text of its window, which UI Automation may leave out.</summary>
-    private static string? OldDateIn(IUIAutomationElement e) =>
-        e.CachedNativeWindowHandle is var window && window != IntPtr.Zero && e.CachedClassName?.Contains("SysDateTimePick32", StringComparison.OrdinalIgnoreCase) == true ? Win32.TextOf(window) : null;
 
     /// <summary>Null when the control does not say. Without asking like this, one that cannot be switched would read as neither on nor off.</summary>
     private static object? Get(IUIAutomationElement e, int property)

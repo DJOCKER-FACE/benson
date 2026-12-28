@@ -19,7 +19,7 @@ internal sealed partial class LinuxAccessibilityEngine
         return Run(() => AtspiDates.ReadAsync(client, at), DateAnswers);
     }
 
-    public void FocusDate(AXNodeSnapshot field, int? box)
+    public void FocusDate(AXNodeSnapshot field, int box)
     {
         if (RefOf(field) is not { } at || GetClient() is not { } client) return;
         var (app, title, _) = ResolveFront();
@@ -27,9 +27,8 @@ internal sealed partial class LinuxAccessibilityEngine
         lock (_lock) _focusCache = null;
         Run(async () =>
         {
-            if (box is not { } number) return await client.GrabFocusAsync(at).ConfigureAwait(false);
             var boxes = await AtspiDates.BoxesAsync(client, at).ConfigureAwait(false);
-            return number < boxes.Count && await client.GrabFocusAsync(boxes[number]).ConfigureAwait(false);
+            return box < boxes.Count && await client.GrabFocusAsync(boxes[box]).ConfigureAwait(false);
         }, DateAnswers);
         // Whoever asks next where the keyboard is wants to know it anew.
         lock (_lock) _focusCache = null;

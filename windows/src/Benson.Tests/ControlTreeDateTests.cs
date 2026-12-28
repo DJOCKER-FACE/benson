@@ -111,21 +111,21 @@ public class ControlTreeDateTests
             Is.EqualTo(new[] { "Arrival", "Departure", "From", "To" }.Select(n => (DateField.Role, n))));
     }
 
-    [Test, SetCulture("en-GB")]
-    public void WindowsOwnPickers()
+    /// <summary>The pickers of Windows programs have no box for each part. Their text and their numbers are listed as ever.</summary>
+    [Test]
+    public void WindowsOwnPickersStayWhatTheyAre()
     {
         ControlNode Picker(int type, string className, string? value) => new() { Type = type, Name = "Due", ClassName = className, Value = value, CanFocus = true, Box = new RectD(100, 100, 200, 24), Key = "due" };
-        var wpf = With(Picker(UiaType.Custom, "DatePicker", "05/07/2027"), new ControlNode { Type = UiaType.Edit, Value = "05/07/2027", IsReadOnly = false, HasFocus = true, Box = new RectD(100, 100, 150, 24), Key = "text" });
-        Assert.That(Only(wpf) is { Role: DateField.Role, Title: "Due", Value: "2027-07-05", IsFocused: true }, Is.True);
-        Assert.That(ControlTree.DateOf(wpf)?.Way, Is.EqualTo(DateWay.Text));
-        foreach (int type in new[] { UiaType.Pane, UiaType.ComboBox })
+        var text = new ControlNode { Type = UiaType.Edit, Name = "Day", Value = "05/07/2027", IsReadOnly = false, CanFocus = true, Box = new RectD(100, 100, 150, 24), Key = "text" };
+        var wpf = With(Picker(UiaType.Custom, "DatePicker", "05/07/2027"), text);
+        Assert.That(ControlTree.DateOf(wpf), Is.Null);
+        Assert.That(Read(wpf).Controls.Select(c => c.Snapshot).Single(c => c.Role == "Edit"), Has.Property("Title").EqualTo("Day").And.Property("Value").EqualTo("05/07/2027"));
+        foreach (int type in new[] { UiaType.Pane, UiaType.ComboBox, UiaType.Edit, UiaType.Group })
         {
             var old = Picker(type, "WindowsForms10.SysDateTimePick32.app.0.1", "05 July 2027");
-            Assert.That(Only(old) is { Role: DateField.Role, Value: "2027-07-05" }, Is.True);
-            Assert.That(ControlTree.DateOf(old)?.Way, Is.EqualTo(DateWay.Keys));
+            Assert.That(ControlTree.DateOf(old), Is.Null);
+            Assert.That(Read(old).Controls.Select(c => c.Snapshot.Role), Has.None.EqualTo(DateField.Role));
         }
-        // Another program's control of the same name that takes no text.
-        Assert.That(ControlTree.DateOf(Picker(UiaType.Group, "DatePicker", null)), Is.Null);
     }
 
     [Test, SetCulture("en-US")]

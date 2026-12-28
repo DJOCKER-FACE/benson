@@ -20,7 +20,6 @@ internal abstract class FakeDateField
     protected abstract DateReading Says();
     protected abstract void Digit(char key);
     protected abstract void Key(string key);
-    public virtual void SetText(string text) { }
 
     /// <summary>What the page was told in the end.</summary>
     public abstract string Holds { get; }
@@ -31,7 +30,7 @@ internal abstract class FakeDateField
         return told.Says;
     }
 
-    public virtual void Focus(int? box)
+    public virtual void Focus(int box)
     {
         if (IsDeaf) return;
         HasKeyboard = true;
@@ -77,11 +76,11 @@ internal abstract class FakePageDate : FakeDateField
     protected Part? Of(DatePart kind) => Parts.Find(p => p.Kind == kind);
     protected bool HasHalf => Of(DatePart.Half) is not null;
 
-    public override void Focus(int? box)
+    public override void Focus(int box)
     {
-        if (IsDeaf || box is not { } to || !Parts[to].IsEnabled) return;
+        if (IsDeaf || !Parts[box].IsEnabled) return;
         base.Focus(box);
-        Go(to);
+        Go(box);
     }
 
     protected virtual void Go(int to)
@@ -165,7 +164,7 @@ internal sealed class FakeChromiumDate : FakePageDate
         return this;
     }
 
-    protected override DateReading Says() => new(DateWay.Boxes, OldWhole ?? (_tellsWhole ? Holds : null), [.. Parts.Select((p, i) =>
+    protected override DateReading Says() => new(OldWhole ?? (_tellsWhole ? Holds : null), [.. Parts.Select((p, i) =>
     {
         bool isHalf = p.Kind == DatePart.Half;
         int first = isHalf ? 1 : 0;
@@ -219,7 +218,7 @@ internal sealed class FakeFirefoxDate : FakePageDate
             });
     }
 
-    protected override DateReading Says() => new(DateWay.Boxes, null, [.. Parts.Select((p, i) =>
+    protected override DateReading Says() => new(null, [.. Parts.Select((p, i) =>
         new DateBox(p.Kind == DatePart.Half ? p.Value is { } v ? _halves[v] : string.Empty : Format(p)) { IsHalf = p.Kind == DatePart.Half, HasKeyboard = HasKeyboard && At == i })]);
 
     protected override void Digit(char key)
@@ -261,107 +260,5 @@ internal sealed class FakeFirefoxDate : FakePageDate
         var p = Parts[at];
         if (key == "backspace") (p.Value, p.Buffer) = (null, string.Empty);
         if (key is "home" or "end" && p.Kind is not (DatePart.Year or DatePart.Half)) Set(p, (key == "home" ? p.Min : p.Max).ToString(CultureInfo.InvariantCulture));
-    }
-}
-
-/// <summary>A field of a WPF program (DatePicker.cs). It takes a text, understands it in its own language, and shows it in that.</summary>
-internal sealed class FakeTextDate(string culture, DateTime? day = null) : FakeDateField
-{
-    private readonly CultureInfo _culture = CultureInfo.GetCultureInfo(culture);
-    private DateTime? _day = day;
-    public bool IgnoresText { get; init; }
-
-    public override string Holds => _day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
-    protected override DateReading Says() => new(DateWay.Text, _day?.ToString(_culture.DateTimeFormat.ShortDatePattern, _culture) ?? string.Empty, []) { HasKeyboard = HasKeyboard };
-    protected override void Digit(char key) { }
-    protected override void Key(string key) { }
-    public override void SetText(string text)
-    {
-        if (!IgnoresText && DateTime.TryParse(text, _culture.DateTimeFormat, DateTimeStyles.None, out var day)) _day = day;
-    }
-}
-
-/// <summary>
-/// The picker of older Windows programs, by Microsoft's "About Date and Time Picker Controls": the arrows go from part to
-/// part and round again, Home and End give a part its limits, digits come in twos, and what does not exist is refused.
-/// </summary>
-internal sealed class FakeOldPicker(string culture, string format, DateTime now, bool goesOn = false) : FakeDateField
-{
-    private readonly CultureInfo _culture = CultureInfo.GetCultureInfo(culture);
-    private readonly DatePart[] _parts = [.. Order(format)];
-    private DateTime _now = now;
-    private string _digits = string.Empty;
-
-    private static IEnumerable<DatePart> Order(string format)
-    {
-        foreach (var run in System.Text.RegularExpressions.Regex.Matches(format, @"d+|M+|y+|H+|h+|m+|s+|t+").Select(m => m.Value))
-        {
-            // The word for the day of the week only shows.
-            if (run.StartsWith("ddd", StringComparison.Ordinal)) continue;
-            yield return run[0] switch { 'd' => DatePart.Day, 'M' => DatePart.Month, 'y' => DatePart.Year, 'm' => DatePart.Minute, 's' => DatePart.Second, 't' => DatePart.Half, _ => DatePart.Hour };
-        }
-    }
-
-    public override string Holds => _now.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture);
-    protected override DateReading Says() => new(DateWay.Keys, _now.ToString(format, _culture), []) { HasKeyboard = HasKeyboard };
-
-    /// <summary>It comes back to the part that was used last.</summary>
-    public int StartsAt { get; init; }
-    public override void Focus(int? box)
-    {
-        base.Focus(box);
-        if (HasKeyboard) At ??= StartsAt;
-    }
-
-    protected override void Digit(char key)
-    {
-        var part = _parts[At!.Value];
-        if (part == DatePart.Half) return;
-        _digits += key;
-        if (_digits.Length < (part == DatePart.Year ? 4 : 2)) return;
-        int number = int.Parse(_digits, CultureInfo.InvariantCulture);
-        _digits = string.Empty;
-        // An hour of twelve stays in its half of the day.
-        if (part == DatePart.Hour && format.Contains('h')) number = number is >= 1 and <= 12 ? number % 12 + (_now.Hour >= 12 ? 12 : 0) : 99;
-        Set(part, number);
-        if (goesOn) Move(1);
-    }
-
-    private void Set(DatePart part, int value)
-    {
-        int Of(DatePart p, int old) => part == p ? value : old;
-        var (year, month, day) = (Of(DatePart.Year, _now.Year), Of(DatePart.Month, _now.Month), Of(DatePart.Day, _now.Day));
-        if (year is < 1 or > 9999 || month is < 1 or > 12) return;
-        // Another month can be shorter. A day that does not exist is refused.
-        if (part is DatePart.Month or DatePart.Year) day = Math.Min(day, DateTime.DaysInMonth(year, month));
-        if (day < 1 || day > DateTime.DaysInMonth(year, month) || value > 59 && part is DatePart.Minute or DatePart.Second && value > 59 || part == DatePart.Hour && value > 23) return;
-        _now = new DateTime(year, month, day, Of(DatePart.Hour, _now.Hour), Of(DatePart.Minute, _now.Minute), Of(DatePart.Second, _now.Second));
-    }
-
-    private void Move(int by)
-    {
-        _digits = string.Empty;
-        At = (At!.Value + by + _parts.Length) % _parts.Length;
-    }
-
-    protected override void Key(string key)
-    {
-        if (At is null) return;
-        var part = _parts[At.Value];
-        _digits = string.Empty;
-        if (key == "right") Move(1);
-        if (key == "left") Move(-1);
-        if (key == "up" && part == DatePart.Half) _now = _now.AddHours(_now.Hour >= 12 ? -12 : 12);
-        if (key is not ("home" or "end")) return;
-        bool isEnd = key == "end";
-        if (part == DatePart.Half) _now = _now.Date.AddHours(_now.Hour % 12 + (isEnd ? 12 : 0)).AddMinutes(_now.Minute).AddSeconds(_now.Second);
-        else Set(part, part switch
-        {
-            DatePart.Year => isEnd ? 9999 : 1752,
-            DatePart.Month => isEnd ? 12 : 1,
-            DatePart.Day => isEnd ? DateTime.DaysInMonth(_now.Year, _now.Month) : 1,
-            DatePart.Hour => isEnd ? 23 : 0,
-            _ => isEnd ? 59 : 0
-        });
     }
 }

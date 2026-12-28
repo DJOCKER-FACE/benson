@@ -159,20 +159,9 @@ public sealed record DateBox(string Text)
     }
 }
 
-/// <summary>How a date gets into a field.</summary>
-public enum DateWay
-{
-    /// <summary>Each part has a box of its own that takes the keyboard, as in a browser.</summary>
-    Boxes,
-    /// <summary>The field takes the date as a text.</summary>
-    Text,
-    /// <summary>It only shows one text. The arrow keys go from part to part in it.</summary>
-    Keys
-}
-
 /// <summary>A field for a date or a time as it is at this moment.</summary>
 /// <param name="Whole">All that the field says it holds: empty when it holds nothing or is not complete, null when it does not tell.</param>
-public sealed record DateReading(DateWay Way, string? Whole, IReadOnlyList<DateBox> Boxes)
+public sealed record DateReading(string? Whole, IReadOnlyList<DateBox> Boxes)
 {
     /// <summary>Why nothing may be put into it, in words for the model.</summary>
     public string? Problem { get; init; }
@@ -181,7 +170,7 @@ public sealed record DateReading(DateWay Way, string? Whole, IReadOnlyList<DateB
     /// <summary>Every box says which numbers it takes, and so what is in the field.</summary>
     public bool BoxesTell => Boxes.Count > 0 && Boxes.All(b => b is { Min: { } min, Max: { } max } && max >= min && max > 0);
 
-    public static DateReading Refused(string why) => new(DateWay.Boxes, null, []) { Problem = why };
+    public static DateReading Refused(string why) => new(null, []) { Problem = why };
 }
 
 /// <summary>
@@ -378,7 +367,7 @@ public static class DateField
         // Chromium can tell an old date for the field as a whole after its boxes have changed.
         if (field.BoxesTell && Layouts(field.Boxes, any, likely) is [var known]) return Held(field.Boxes, known)?.Text;
         if (field.Whole is { Length: > 0 } whole) return WrittenDate.Read(whole, likely)?.Text ?? whole;
-        if (field.Way != DateWay.Boxes || field.Boxes.Count == 0 || field.Boxes.Any(b => b.IsEmpty)) return null;
+        if (field.Boxes.Count == 0 || field.Boxes.Any(b => b.IsEmpty)) return null;
         var says = Layouts(field.Boxes, any, likely).Select(parts => Held(field.Boxes, parts)?.Text).OfType<string>().Distinct().ToList();
         bool isDay = field.Boxes.Any(b => b.TellsRange || DateBox.Digits(b.Text) > 99);
         if (isDay && says is [var one]) return one;

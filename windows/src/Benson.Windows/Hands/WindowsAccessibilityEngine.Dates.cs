@@ -16,29 +16,23 @@ public sealed partial class WindowsAccessibilityEngine
         return InTime(() => Quietly(() => Uia.ReadAgainWithParts(known) is not { } now ? null : now.IsEnabled ? ControlTree.DateOf(now) : DateReading.Refused($"{Name(field)} is disabled")), PressMs, null);
     }
 
-    public void FocusDate(AXNodeSnapshot field, int? box)
+    public void FocusDate(AXNodeSnapshot field, int box)
     {
         if (NodeOf(field) is { } known && IsElementAllowed(known, out _)) InTime(() => Quietly(() => Focus(known, box)), PressMs, null);
     }
 
-    private static ControlNode? Focus(ControlNode field, int? box)
+    private static ControlNode? Focus(ControlNode field, int box)
     {
         if (Uia.ReadAgainWithParts(field) is not { } now) return null;
         var boxes = ControlTree.DateBoxesOf(now);
         if (box >= boxes.Count) return null;
-        var to = box is { } at ? boxes[at] : now;
-        Uia.SetFocus(to);
-        return to;
-    }
-
-    public void SetDate(AXNodeSnapshot field, string text)
-    {
-        if (NodeOf(field) is { } known && IsElementAllowed(known, out _)) InTime(() => Quietly(() => Uia.SetText(known, text) ? known : null), PressMs, null);
+        Uia.SetFocus(boxes[box]);
+        return boxes[box];
     }
 
     /// <summary>The keyboard goes to its first box, where a person would begin.</summary>
     private ToolExecResult PressDate(ControlNode known, AXNodeSnapshot field) =>
-        InTime(() => Quietly(() => Focus(known, Uia.ReadAgainWithParts(known) is { } now && ControlTree.DateOf(now)?.Boxes.Count > 0 ? 0 : null)), PressMs, null) is not null
+        InTime(() => Quietly(() => Focus(known, 0)), PressMs, null) is not null
             ? new ToolExecResult(true, $"Pressed {Name(field)}")
             : new ToolExecResult(false, $"{Name(field)} does not take the keyboard this way");
 }

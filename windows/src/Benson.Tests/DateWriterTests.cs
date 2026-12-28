@@ -6,7 +6,7 @@ using NUnit.Framework;
 
 namespace Benson.Tests;
 
-/// <summary>Dates that are written into fields which behave as those of the browsers and of Windows do.</summary>
+/// <summary>Dates that are written into fields which behave as those of the browsers do.</summary>
 [TestFixture]
 public class DateWriterTests
 {
@@ -120,7 +120,7 @@ public class DateWriterTests
             Expect(new FakeChromiumDate(parts, tellsWhole: false), "July 2027", "2027-07", "2027-07");
             Expect(new FakeChromiumDate(parts, tellsWhole: true), "2027-07-05", "2027-07", "2027-07");
         }
-        foreach (FakeDateField field in new FakeDateField[] { new FakeChromiumDate(American, tellsWhole: true).Filled(1, 2, 2020), new FakeFirefoxDate(American).Filled(1, 2, 2020), new FakeTextDate("en-US", new DateTime(2020, 1, 2)), new FakeOldPicker("en-US", "M/d/yyyy", new DateTime(2020, 1, 2)) })
+        foreach (FakeDateField field in new FakeDateField[] { new FakeChromiumDate(American, tellsWhole: true).Filled(1, 2, 2020), new FakeFirefoxDate(American).Filled(1, 2, 2020) })
         {
             Assert.That(Write(field, "July 2027").Output, Does.Contain("takes a full date or time"), "the day is missing");
             Assert.That(field.Holds, Does.StartWith("2020-01-02"));
@@ -185,7 +185,7 @@ public class DateWriterTests
     [Test]
     public void ATimeIsNotTypedIntoAFieldForADay()
     {
-        foreach (FakeDateField field in new FakeDateField[] { new FakeChromiumDate(American, tellsWhole: true).Filled(1, 2, 2020), new FakeFirefoxDate(American).Filled(1, 2, 2020), new FakeFirefoxDate(YearFirst).Filled(2020, 1, 2), new FakeTextDate("en-US", new DateTime(2020, 1, 2)) })
+        foreach (FakeDateField field in new FakeDateField[] { new FakeChromiumDate(American, tellsWhole: true).Filled(1, 2, 2020), new FakeFirefoxDate(American).Filled(1, 2, 2020), new FakeFirefoxDate(YearFirst).Filled(2020, 1, 2) })
         {
             Assert.That(Write(field, "14:30").Output, Does.Contain("takes a full date or time"));
             Assert.That(field.Holds, Is.EqualTo("2020-01-02"), "it holds what it held");
@@ -207,61 +207,5 @@ public class DateWriterTests
             old.Filled(7, 5, 2027);
             Assert.That(Write(old, "2027-07-05").Ok, Is.False, "7 May");
         }
-    }
-
-    // ---------------- programs of Windows ----------------
-
-    [TestCase("en-US")]
-    [TestCase("en-GB")]
-    [TestCase("de-DE")]
-    [TestCase("sv-SE")]
-    public void AFieldThatTakesAText(string culture)
-    {
-        foreach (var likely in Orders)
-        {
-            Expect(new FakeTextDate(culture), "2027-07-05", "2027-07-05", "2027-07-05", likely);
-            Expect(new FakeTextDate(culture, new DateTime(2020, 1, 2)), "2027-07-05 14:30", "2027-07-05", "2027-07-05", likely);
-        }
-        var stubborn = Write(new FakeTextDate(culture, new DateTime(2027, 5, 7)) { IgnoresText = true }, "2027-07-05", culture == "en-US" ? American : culture == "sv-SE" ? YearFirst : European);
-        Assert.That(stubborn, Is.EqualTo(new ToolExecResult(false, "DateTimeArea \"Arrival\" did not take 2027-07-05. Click its parts and type them one by one.")));
-    }
-
-    [TestCase("en-US", "M/d/yyyy")]
-    [TestCase("en-US", "dddd, MMMM d, yyyy")]
-    [TestCase("en-GB", "dd/MM/yyyy")]
-    [TestCase("de-DE", "dddd, d. MMMM yyyy")]
-    [TestCase("sv-SE", "yyyy-MM-dd")]
-    public void APickerThatOnlyKnowsKeys(string culture, string format)
-    {
-        var before = CultureInfo.CurrentCulture;
-        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
-        try
-        {
-            foreach (string text in new[] { "2027-07-05", "2027-03-31", "2028-02-29", "2027-12-12" })
-            foreach (int start in new[] { 0, 1, 2 })
-            foreach (bool goesOn in new[] { false, true })
-                Expect(new FakeOldPicker(culture, format, new DateTime(2024, 2, 29), goesOn) { StartsAt = start }, text, text + "T00:00:00", text);
-        }
-        finally { CultureInfo.CurrentCulture = before; }
-    }
-
-    [TestCase("HH:mm:ss", "14:30", "2024-02-29T14:30:00", "14:30")]
-    [TestCase("h:mm:ss tt", "14:30", "2024-02-29T14:30:00", "14:30")]
-    [TestCase("h:mm tt", "00:05", "2024-02-29T00:05:07", "00:05")]
-    [TestCase("M/d/yyyy h:mm tt", "2027-07-05 14:30", "2027-07-05T14:30:07", "2027-07-05 14:30")]
-    [TestCase("M/d/yyyy h:mm tt", "2027-07-05", "2027-07-05T16:08:07", "2027-07-05 16:08")]
-    [TestCase("dd/MM/yyyy HH:mm", "09:15", "2024-02-29T09:15:07", "2024-02-29 09:15")]
-    [SetCulture("en-US")]
-    public void APickerWithATime(string format, string text, string holds, string says)
-    {
-        foreach (bool goesOn in new[] { false, true })
-            Expect(new FakeOldPicker("en-US", format, new DateTime(2024, 2, 29, 16, 8, 7), goesOn) { StartsAt = 1 }, text, holds, says);
-    }
-
-    [Test]
-    public void APickerThatDoesNotListenSaysSo()
-    {
-        var done = Write(new FakeOldPicker("en-US", "M/d/yyyy", new DateTime(2024, 2, 29)) { IsDeaf = true }, "2027-07-05");
-        Assert.That(done, Is.EqualTo(new ToolExecResult(false, "DateTimeArea \"Arrival\" did not take 2027-07-05. Click its parts and type them one by one.")));
     }
 }
