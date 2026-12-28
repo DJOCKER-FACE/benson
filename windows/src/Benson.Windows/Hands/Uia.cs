@@ -16,7 +16,7 @@ internal static partial class Uia
 
     private const int RuntimeId = 30000, ProcessId = 30002, ControlType = 30003, TypeWord = 30004, Name = 30005, HasFocus = 30008, CanFocus = 30009, IsEnabled = 30010,
         AutomationId = 30011, ClassName = 30012, HelpText = 30013, IsPassword = 30019, WindowHandle = 30020, IsOffscreen = 30022, FrameworkId = 30024, AriaProperties = 30102, ProviderDescription = 30107,
-        Box = 30001, CanInvoke = 30031, HasText = 30040, Value = 30045, ValueIsReadOnly = 30046, Number = 30047, ExpandState = 30070, IsWindowModal = 30077,
+        Box = 30001, CanInvoke = 30031, HasText = 30040, Value = 30045, ValueIsReadOnly = 30046, Number = 30047, Smallest = 30049, Largest = 30050, ExpandState = 30070, IsWindowModal = 30077,
         IsSelected = 30079, ToggleState = 30086, OlderState = 30096, ControllerFor = 30104, IsDialog = 30174;
 
     /// <summary>STATE_SYSTEM_BUSY and STATE_SYSTEM_DEFAULT</summary>
@@ -143,12 +143,13 @@ internal static partial class Uia
             IsPassword = e.CachedIsPassword != 0,
             IsDialog = Get(e, IsDialog) is true,
             IsModal = type == UiaType.Window && Get(e, IsWindowModal) is true,
-            Value = Get(e, Value) as string,
+            Value = OldDateIn(e) ?? Get(e, Value) as string,
             IsReadOnly = Get(e, ValueIsReadOnly) as bool?,
             IsOn = Get(e, ToggleState) is int toggle and (0 or 1) ? toggle == 1 : null,
             IsSelected = Get(e, IsSelected) as bool?,
             IsExpanded = Get(e, ExpandState) is int state and >= 0 and <= 2 ? state != 0 : null,
             Number = Get(e, Number) as double?,
+            AskRange = type == UiaType.Spinner ? () => RangeOf(e) : null,
             CanInvoke = Get(e, CanInvoke) is true,
             HasText = Get(e, HasText) is true,
             Window = e.CachedNativeWindowHandle,
@@ -156,6 +157,16 @@ internal static partial class Uia
             Handle = e
         };
     }
+
+    private static (double Min, double Max)? RangeOf(IUIAutomationElement e)
+    {
+        try { return e.GetCurrentPropertyValue(Smallest) is double min && e.GetCurrentPropertyValue(Largest) is double max && double.IsFinite(min) && double.IsFinite(max) ? (min, max) : null; }
+        catch (COMException) { return null; }
+    }
+
+    /// <summary>What the date picker of an older program shows. It is the text of its window, which UI Automation may leave out.</summary>
+    private static string? OldDateIn(IUIAutomationElement e) =>
+        e.CachedNativeWindowHandle is var window && window != IntPtr.Zero && e.CachedClassName?.Contains("SysDateTimePick32", StringComparison.OrdinalIgnoreCase) == true ? Win32.TextOf(window) : null;
 
     /// <summary>Null when the control does not say. Without asking like this, one that cannot be switched would read as neither on nor off.</summary>
     private static object? Get(IUIAutomationElement e, int property)

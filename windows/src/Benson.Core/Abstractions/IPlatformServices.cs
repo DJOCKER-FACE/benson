@@ -89,6 +89,15 @@ public interface IAccessibilityEngine
     /// </summary>
     void KeepOnlyTyped(AXNodeSnapshot field, string text) { }
 
+    /// <summary>A field for a date or a time, asked at this moment. Null when it is gone.</summary>
+    DateReading? ReadDate(AXNodeSnapshot field) => null;
+
+    /// <summary>Asks for the keyboard for one box of a date field, or for the field itself when it has none. Whether it went there, <see cref="ReadDate"/> tells.</summary>
+    void FocusDate(AXNodeSnapshot field, int? box) { }
+
+    /// <summary>Hands a date field its day as a text, such as "2027-07-05". What it made of that, <see cref="ReadDate"/> tells.</summary>
+    void SetDate(AXNodeSnapshot field, string text) { }
+
     /// <summary>A spreadsheet cell by its address, such as "C7". Null when there is none on screen.</summary>
     AXNodeSnapshot? FindCell(string address) => null;
 

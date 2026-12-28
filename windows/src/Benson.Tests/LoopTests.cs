@@ -21,7 +21,7 @@ namespace Benson.Tests;
 /// </summary>
 [TestFixture]
 [Parallelizable(ParallelScope.Children)]
-public sealed class LoopTests
+public sealed partial class LoopTests
 {
     private const string Finished = """{"say":"Done.","actions":[],"more_steps":false}""";
 
@@ -3343,6 +3343,7 @@ public sealed class LoopTests
         public override void PressKey(string key)
         {
             Keys.Add(key);
+            app.DateWithKeyboard?.Press(key);
             WhenKey?.Invoke(key);
         }
         public override void PressHotkey(IReadOnlyList<string> keys)
@@ -3359,6 +3360,7 @@ public sealed class LoopTests
         {
             TypedAt = Environment.TickCount64;
             if (WhenTyped is null) app.Picture++;
+            app.DateWithKeyboard?.Type(text);
             WhenTyped?.Invoke(text);
             return base.TypeTextAsync(text, ct);
         }

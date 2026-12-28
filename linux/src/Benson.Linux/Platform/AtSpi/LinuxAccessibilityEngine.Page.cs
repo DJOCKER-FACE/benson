@@ -27,6 +27,7 @@ internal sealed partial class LinuxAccessibilityEngine
 
         var nodes = hidden.Select(r => new AtspiNode { Ref = r }).ToList();
         await Task.WhenAll(reader.DescribeAsync(nodes, withChildCount: false), reader.BoxesAsync(nodes)).ConfigureAwait(false);
+        await reader.JoinDatesAsync(nodes).ConfigureAwait(false);
         nodes.RemoveAll(n => n.Box is not { Width: >= 4, Height: >= 4 } || n.Name.Trim().Length == 0);
         return
         [
@@ -40,7 +41,7 @@ internal sealed partial class LinuxAccessibilityEngine
             {
                 var info = AtspiRoles.Classify(n.RoleName, n.Is(AtspiState.Editable));
                 if (info.Kind != AtspiRoleKind.Interactive || SensitiveFields.Hides(info.Role, n.Name)) continue;
-                if (Describe(n, new AXNodeSnapshot(0, info.Role, string.Empty, null, 0, 0, 0, 0) { Key = n.Ref.Bus + n.Ref.Path }) is { } told) yield return told;
+                if (Describe(n, new AXNodeSnapshot(0, info.Role, string.Empty, info.Role == DateField.Role ? n.Says : null, 0, 0, 0, 0) { Key = n.Ref.Bus + n.Ref.Path }) is { } told) yield return told;
             }
         }
     }

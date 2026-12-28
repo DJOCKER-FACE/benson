@@ -850,11 +850,20 @@ internal sealed class AtspiClient : IDisposable
         }
     }
 
-    public async Task<double?> GetCurrentValueAsync(AtspiRef obj)
+    public Task<double?> GetCurrentValueAsync(AtspiRef obj) => GetNumberAsync(obj, "CurrentValue");
+
+    /// <summary>The number in it, and the smallest and the largest that it takes.</summary>
+    public async Task<(double? Number, double? Min, double? Max)> GetValueAndRangeAsync(AtspiRef obj)
+    {
+        var (number, min, max) = (GetNumberAsync(obj, "CurrentValue"), GetNumberAsync(obj, "MinimumValue"), GetNumberAsync(obj, "MaximumValue"));
+        return (await number.ConfigureAwait(false), await min.ConfigureAwait(false), await max.ConfigureAwait(false));
+    }
+
+    private async Task<double?> GetNumberAsync(AtspiRef obj, string property)
     {
         try
         {
-            var v = await _bus.GetPropertyAsync(obj.Bus, obj.Path, ValueIface, "CurrentValue", CallTimeout).ConfigureAwait(false);
+            var v = await _bus.GetPropertyAsync(obj.Bus, obj.Path, ValueIface, property, CallTimeout).ConfigureAwait(false);
             return v.Type == VariantValueType.Double ? v.GetDouble() : null;
         }
         catch

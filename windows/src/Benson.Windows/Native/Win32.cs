@@ -684,6 +684,17 @@ internal static class Win32
         uint uTimeout,
         out UIntPtr lpdwResult);
 
+    [DllImport(User32, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, UIntPtr wParam, [Out] char[] lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+
+    /// <summary>The text that a control of another program shows. GetWindowText does not ask the program for it. Null when it does not answer.</summary>
+    internal static string? TextOf(IntPtr control)
+    {
+        const uint WM_GETTEXT = 0x000D;
+        var text = new char[200];
+        return SendMessageTimeoutW(control, WM_GETTEXT, (UIntPtr)text.Length, text, SMTO_ABORTIFHUNG, 100, out var length) == IntPtr.Zero ? null : new string(text, 0, (int)Math.Min((ulong)length, (ulong)text.Length));
+    }
+
     [DllImport(User32)]
     internal static extern IntPtr GetDlgItem(IntPtr hDlg, int nIDDlgItem);
 

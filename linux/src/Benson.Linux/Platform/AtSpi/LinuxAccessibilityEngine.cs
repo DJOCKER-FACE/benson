@@ -488,7 +488,7 @@ internal sealed partial class LinuxAccessibilityEngine : IAccessibilityEngine, I
 
         for (int i = 0; i < nodes.Count; i++)
         {
-            if (nodes[i] is not { Title.Length: 0, Role: "Edit" or "ComboBox" or "Spinner" or "Slider" } nameless) continue;
+            if (nodes[i] is not { Title.Length: 0, Role: "Edit" or "ComboBox" or "Spinner" or "Slider" or DateField.Role } nameless) continue;
             Call(i, LabelBeside.Of(nameless, nodes) ?? (nameless.Role == "ComboBox" ? nameless.Value : null));
         }
         // With no words beside it, those that stand in a field while it is empty say what it is for.
@@ -969,6 +969,7 @@ internal sealed partial class LinuxAccessibilityEngine : IAccessibilityEngine, I
         // of it. A click is heard at once.
         if (toolkit == Gtk4 && !_session.IsWayland && snap is { Role: "Button" or "MenuButton" or "ComboBox" or "TabItem", IsCovered: false } && !(snap.Role == "Button" && IsWritingInDialog()))
             return new ToolExecResult(false, $"{snap.Role} \"{snap.Title}\" has to be clicked");
+        if (snap.Role == DateField.Role) return PressDate(client, r, snap);
         if (snap.IsOutOfView)
         {
             // The "activate" of an entry in a long list chooses the one that has the keyboard. Without that, it closes the list as it was.
@@ -1083,6 +1084,8 @@ internal sealed partial class LinuxAccessibilityEngine : IAccessibilityEngine, I
     private ToolExecResult SetValue(AtspiRef r, AXNodeSnapshot snap, string value, bool backgroundOnly)
     {
         if (snap.Title == "[Sensitive Field]") return new ToolExecResult(false, "Blocked: sensitive field");
+        // Its boxes are typed into one by one, which takes the keyboard.
+        if (snap.Role == DateField.Role) return new ToolExecResult(false, DateField.InFrontOnly($"{snap.Role} \"{snap.Title}\""));
         var client = GetClient();
         if (client is null) return new ToolExecResult(false, "Accessibility bus unavailable");
         // Firefox and Thunderbird show the text, but their page is not told of it: a contact is saved without it.

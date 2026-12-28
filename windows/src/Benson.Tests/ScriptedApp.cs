@@ -85,6 +85,23 @@ internal sealed class ScriptedApp(ITestClock clock) : IAccessibilityEngine
     public List<string> Kept { get; } = [];
     public void KeepOnlyTyped(AXNodeSnapshot field, string text) => Kept.Add(text);
 
+    /// <summary>The fields for dates, by the keys of their controls. The one with the keyboard gets the keys.</summary>
+    public Dictionary<string, FakeDateField> Dates { get; } = [];
+    public FakeDateField? DateWithKeyboard => Dates.Values.FirstOrDefault(d => d.HasKeyboard);
+    private FakeDateField? DateIn(AXNodeSnapshot field) => Dates.GetValueOrDefault(field.Key ?? "");
+    public DateReading? ReadDate(AXNodeSnapshot field)
+    {
+        CatchUp();
+        clock.Pass(3);
+        return DateIn(field)?.Read(clock.NowMs);
+    }
+    public void FocusDate(AXNodeSnapshot field, int? box)
+    {
+        foreach (var other in Dates.Values) other.HasKeyboard = false;
+        DateIn(field)?.Focus(box);
+    }
+    public void SetDate(AXNodeSnapshot field, string text) => DateIn(field)?.SetText(text);
+
     /// <summary>Whether a control takes a value when the app is asked to set it.</summary>
     public Func<AXNodeSnapshot, bool>? TakesValues { get; set; }
     /// <summary>Some apps list a control but cannot press it when asked to.</summary>

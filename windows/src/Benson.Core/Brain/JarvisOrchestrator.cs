@@ -3802,6 +3802,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
                 return new(true, $"Attaching recent {secs}s screen filmstrip", ScreenHistorySeconds: secs);
             }
             case "type_text":
+                if (DateField.IsOne(target.Control?.Role)) return await WriteDateAsync(run, target.Control!, step.Text ?? string.Empty, ct).ConfigureAwait(false);
                 if (NumberFieldFor(run, step, target.Control) is { } number) return await SetControlAsync(run, step, number, bg, ct).ConfigureAwait(false);
                 return await TypeAsync(run, target.Control, step.Text ?? string.Empty, replaceAll: false, bg, ct).ConfigureAwait(false);
             case "replace_selection":

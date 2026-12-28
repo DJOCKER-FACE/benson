@@ -124,7 +124,9 @@ public sealed class ScreenWatch(
     private const int ThinList = 8;
     private const int MostWindows = 4;
 
-    private readonly IWaitClock _clock = clock ?? new RealClock();
+    private readonly IWaitClock _clock = clock ?? RealTime;
+    internal static IWaitClock RealTime { get; } = new RealClock();
+    internal IWaitClock Clock => _clock;
     private readonly List<(AXNodeSnapshot Spot, int Times)> _ownSpots = [];
     private readonly Dictionary<RectD, (long First, long Last, int Times)> _busyTiles = [];
     private readonly List<(string Name, AXNodeSnapshot Node)> _came = [];

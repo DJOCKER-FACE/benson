@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Benson.Core.Abstractions;
+using Benson.Core.Accessibility;
 using Benson.Core.Brain;
 using Benson.Core.MCP;
 using Benson.Core.Models;
@@ -164,6 +165,23 @@ public sealed class McpAndVisionTests
         var reply = JsonNode.Parse((await server.HandleJsonRpcRequestAsync("""{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"benson_click","arguments":{"x":40,"y":20,"background":true}}}"""))!)!;
         Assert.That(input.Clicks, Is.EqualTo(clicks), reply.ToJsonString());
         Assert.That(reply["result"]!["isError"]?.GetValue<bool>() ?? false, Is.EqualTo(isError));
+    }
+
+    /// <summary>A date typed as one piece would end up in the wrong parts.</summary>
+    [TestCase("2027-07-05", "2027-07-05", "now holds 2027-07-05")]
+    [TestCase("07", "", "Typed 2 chars")]
+    public async Task McpServer_WritesADateIntoTheFieldThatHasTheKeyboard(string text, string holds, string says)
+    {
+        var date = new FakeChromiumDate([DatePart.Day, DatePart.Month, DatePart.Year], tellsWhole: true);
+        var app = new ScriptedApp(new WallClock()) { Dates = { ["arrival"] = date } };
+        app.Set(new AXNodeSnapshot(0, DateField.Role, "Arrival", null, 100, 100, 160, 24, IsEnabled: true) { Key = "arrival" });
+        date.Focus(0);
+        var server = new JarvisMcpServer(app, new LoopTests.Hands(app), new StubVision(), new StubTools(), new InMemorySecretStore(),
+            () => (true, PrivacyAppPolicy.ParseExcludedAppNames(AppSettings.DefaultExcludedApps), false));
+        var reply = JsonNode.Parse((await server.HandleJsonRpcRequestAsync(
+            $$$"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"benson_type","arguments":{"text":"{{{text}}}"} } }"""))!)!;
+        Assert.That(date.Holds, Is.EqualTo(holds), reply.ToJsonString());
+        Assert.That(reply["result"]!["content"]![0]!["text"]!.GetValue<string>(), Does.Contain(says));
     }
 
     /// <summary>There is no card here to ask with, so another program cannot start a line in the Run box.</summary>

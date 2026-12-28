@@ -308,6 +308,11 @@ internal sealed partial class LinuxAccessibilityEngine
             await Task.WhenAll(reader.DescribeAsync([now], withChildCount: false), reader.BoxesAsync([now])).ConfigureAwait(false);
             // A drop-down's list says more about it than it does itself, so that is left to a full reading.
             if (node.Role is "Edit" or "Spinner" && node.Title != "[Sensitive Field]" && !AtspiRoles.IsPasswordRole(now.RoleName)) node = node with { Value = await TextOfAsync(client, now).ConfigureAwait(false) };
+            if (DateField.IsOne(node.Role) && node.Title != SensitiveFields.Title && await AtspiDates.ReadAsync(client, at).ConfigureAwait(false) is { } date)
+            {
+                node = node with { Value = DateField.Shown(date) };
+                if (date.Boxes.Any(b => b.HasKeyboard)) now.States |= 1UL << AtspiState.Focused;
+            }
             return true;
         }, TimeSpan.FromMilliseconds(500));
         if (!read) return ControlNow.Unknown;

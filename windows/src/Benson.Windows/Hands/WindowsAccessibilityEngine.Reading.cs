@@ -234,7 +234,7 @@ public sealed partial class WindowsAccessibilityEngine
         (IntPtr Window, RectD Box) page;
         lock (_lock) page = _pageAt;
         if (page.Box.Contains(node.Center) && AskThePage(page.Window)) Thread.Sleep(PageFrameMs);
-        var now = node.Role == "ComboBox" ? Uia.ReadAgainWithParts(known) : Uia.ReadAgain(known);
+        var now = node.Role is "ComboBox" or DateField.Role ? Uia.ReadAgainWithParts(known) : Uia.ReadAgain(known);
         return now is null ? null : ControlTree.ReadAgain(now, node);
     }
 

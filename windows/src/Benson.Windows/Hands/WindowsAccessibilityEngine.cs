@@ -251,7 +251,7 @@ public sealed partial class WindowsAccessibilityEngine : IAccessibilityEngine
             if (focused.IsPage) return false;
             return ControlTree.RoleOf(focused) switch
             {
-                "Edit" or "Spinner" or "ComboBox" => true,
+                "Edit" or "Spinner" or "ComboBox" or DateField.Role => true,
                 "Document" => Uia.IsTextReadOnly(focused) is { } fixedText ? !fixedText : null,
                 "Button" or "SplitButton" or "CheckBox" or "RadioButton" or "Hyperlink" or "MenuItem" or "TabItem" or "Slider" or "Image" => false,
                 _ => KeyTargetPolicy.IsFileManager(GetFrontmostApp()) ? false : null

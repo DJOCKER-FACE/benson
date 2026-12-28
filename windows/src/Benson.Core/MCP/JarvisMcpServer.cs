@@ -676,6 +676,7 @@ public sealed class JarvisMcpServer
                 var step = new ActionStep { Op = "type_text", Text = text };
                 var risk = SafetyGate.EvaluateRisk(step, front.AppName, front.ProcessName, excludedAppNames: prefs.ExcludedApps, webTainted: true, frontmostPid: front.Pid, privacyShieldEnabled: prefs.Enabled, outbound: DialogContext(step));
                 if (risk is not null) return TextContent($"Blocked by Benson SafetyGate: {risk.Reason}", isError: true);
+                if (await DateWriter.TypeAsync(_accessibility, _input, text, ct).ConfigureAwait(false) is { } date) return TextContent(date.Output, isError: !date.Ok);
                 await _input.TypeTextAsync(text, ct).ConfigureAwait(false);
                 return TextContent($"Typed {text.Length} chars");
             }

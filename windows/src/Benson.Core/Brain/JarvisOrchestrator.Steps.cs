@@ -753,6 +753,8 @@ public sealed partial class JarvisOrchestrator
                 return StepTarget.Missing(MovedPage.Skipped);
             case "ocr_click":
                 return Aimed(await FindWordsAsync(run, step, ct).ConfigureAwait(false));
+            case "type_text" when await FindDateAsync(run, step, ct).ConfigureAwait(false) is { } date:
+                return date;
             case "type_text" or "replace_selection":
                 return await FindFieldAsync(run, step, ct).ConfigureAwait(false);
             case "scroll" when hasPoint:
@@ -935,7 +937,7 @@ public sealed partial class JarvisOrchestrator
         {
             var found = await watch.FindAsync(name, "field", step.Near, orLonger: true, ScreenWatch.NameMs, null, ct).ConfigureAwait(false);
             if (found.Node is { } cell && TargetResolver.NormalizedRole(cell.Role) == "cell") return StepTarget.Of(found);
-            field = found.Node is { } node && (TargetResolver.IsTextField(node.Role) || TargetResolver.NormalizedRole(node.Role) is "combobox" or "spinner") ? node : null;
+            field = found.Node is { } node && (TargetResolver.IsTextField(node.Role) || TargetResolver.NormalizedRole(node.Role) is "combobox" or "spinner" or "datetimearea") ? node : null;
             if (field is null && current is not null) return StepTarget.Of(found with { Node = null, Problem = found.Problem ?? $"'{name}' is not a text field" });
         }
 
@@ -1534,6 +1536,7 @@ public sealed partial class JarvisOrchestrator
     private async Task<SingleExecResult> SetControlAsync(StepRun run, ActionStep step, AXNodeSnapshot control, bool bg, CancellationToken ct)
     {
         string name = $"'{ScreenReceipt.NameFor(control)}'", value = step.Text ?? string.Empty;
+        if (DateField.IsOne(control.Role)) return await WriteDateAsync(run, control, value, ct).ConfigureAwait(false);
         bool isMenuSwitch = TargetResolver.NormalizedRole(control.Role) == "menuitem" && TargetResolver.OnOrOff(control.Value) is not null;
         if ((TargetResolver.IsSwitch(control) || isMenuSwitch) && TargetResolver.OnOrOff(value) is { } wanted)
         {

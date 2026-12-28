@@ -438,6 +438,8 @@ internal sealed partial class AtspiWindowReader(AtspiClient client, RectD? windo
             reading.Incomplete = true;
             return;
         }
+        var dates = DatesOfAsync(parts);
+        bool hasDates = await InTimeAsync(dates, 300 + (int)Math.Max(0, searched - DeadlineMs)).ConfigureAwait(false);
         if (reading.Pages.Count > 0 && reading.InPageOrder.Count == 0)
         {
             reading.InPageOrder.AddRange(parts);
@@ -460,6 +462,7 @@ internal sealed partial class AtspiWindowReader(AtspiClient client, RectD? windo
             if (inside >= 0) part.InPopup = true;
             part.Covered = above > inside;
         }
+        if (hasDates) AtspiDates.Join(parts, texts, dates.Result);
         reading.Nodes.AddRange(parts);
         reading.Nodes.AddRange(WordsNotInControls(texts, parts));
     }
