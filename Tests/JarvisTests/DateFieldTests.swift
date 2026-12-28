@@ -21,8 +21,12 @@ final class DateFieldTests: XCTestCase {
         }
     }
 
+    func testReadsAMonth() {
+        for text in ["2027-07", "07/2027", "7/2027", "July 2027", "Jul 2027"] { XCTAssertEqual(read(text), "2027-07", text) }
+    }
+
     func testLeavesAloneWhatIsNoWholeDate() {
-        for text in ["", "07", "2027", "July", "July 5", "7/5", "7/5/27", "2027-02-30", "2027-13-01", "25:10", "14:75", "13 pm", "next week", "Robin Vale", "call 555 123 4567", "1.2.3", "version 2027", String(repeating: "2027-07-05 ", count: 9)] {
+        for text in ["", "07", "2027", "July", "July 5", "7/5", "7/5/27", "2027-02-30", "2027-13-01", "2027-13", "13/2027", "25:10", "14:75", "13 pm", "next week", "Robin Vale", "call 555 123 4567", "1.2.3", "version 2027", String(repeating: "2027-07-05 ", count: 9)] {
             XCTAssertNil(read(text), text)
         }
     }
@@ -52,6 +56,51 @@ final class DateFieldTests: XCTestCase {
         XCTAssertNil(parts("1", day))
         XCTAssertNil(parts("", day))
         XCTAssertNil(parts("1aa1", time))
+    }
+
+    /// What Chrome tells of its boxes, for the fields of a page.
+    private func boxes(_ all: (Int, String, ClosedRange<Int>)...) -> [DateField.Box] { all.map { .init(number: $0.0, says: $0.1, range: $0.2) } }
+
+    func testABoxThatTellsItsNumbersNeedsNoGuess() {
+        func parts(_ ranges: ClosedRange<Int>..., order: [DatePart]? = nil) -> [DatePart]? {
+            DateField.parts(byRange: ranges.map { .init(number: 0, says: "0", range: $0) }, order: order ?? american)
+        }
+        let year = 1...275_760
+        XCTAssertEqual(parts(1...12, 1...31, year), american)
+        XCTAssertEqual(parts(1...31, 1...12, year), european, "whatever the language of the Mac")
+        XCTAssertEqual(parts(year, 1...12, 1...31), [.year, .month, .day])
+        XCTAssertEqual(parts(1...12, 0...59, 1...2), [.hour, .minute, .half])
+        XCTAssertEqual(parts(1...2, 1...12, 0...59), [.half, .hour, .minute])
+        XCTAssertEqual(parts(0...23, 0...59), [.hour, .minute])
+        XCTAssertEqual(parts(0...23, 0...59, 0...59), [.hour, .minute, .second])
+        XCTAssertEqual(parts(1...12, 1...31, year, 1...12, 0...59, 1...2), american + [.hour, .minute, .half])
+        XCTAssertEqual(parts(1...12, year), [.month, .year])
+        XCTAssertEqual(parts(5...9, 3...4, 2027...2028, order: european), european, "a page that allows a few days only")
+        XCTAssertNil(parts(1...53, year), "a week")
+        XCTAssertNil(parts(1...12))
+        XCTAssertNil(DateField.parts(byRange: [.init(number: 0, says: "0"), .init(number: 0, says: "0"), .init(number: 0, says: "0")], order: american), "Safari does not tell")
+    }
+
+    func testReadsTheBoxesOfChrome() {
+        let clock: [DatePart] = [.hour, .minute, .half]
+        XCTAssertEqual(DateField.held(boxes((3, "03", 1...12), (4, "04", 1...31), (2027, "2027", 1...275_760)), parts: american)?.text, "2027-03-04")
+        XCTAssertNil(DateField.held(boxes((3, "03", 1...12), (0, "0", 1...31), (2027, "2027", 1...275_760)), parts: american))
+        XCTAssertEqual(DateField.held(boxes((2, "02", 1...12), (30, "30", 0...59), (2, "PM", 1...2)), parts: clock)?.text, "14:30")
+        XCTAssertEqual(DateField.held(boxes((12, "12", 1...12), (0, "00", 0...59), (1, "AM", 1...2)), parts: clock)?.text, "00:00")
+        XCTAssertEqual(DateField.held(boxes((12, "12", 1...12), (5, "05", 0...59), (2, "PM", 1...2)), parts: clock)?.text, "12:05")
+        XCTAssertNil(DateField.held(boxes((0, "0", 1...12), (0, "0", 0...59), (0, "0", 1...2)), parts: clock))
+        XCTAssertEqual(DateField.held(boxes((7, "July", 1...12), (2027, "2027", 1...275_760)), parts: [.month, .year])?.text, "2027-07")
+    }
+
+    func testAFieldTakesWhatItHasBoxesFor() {
+        func fits(_ text: String, _ parts: [DatePart]) -> Bool { DateField.fits(WrittenDate(text, order: american)!, parts) }
+        XCTAssertTrue(fits("2027-07-05", american))
+        XCTAssertTrue(fits("2027-07-05", [.month, .year]))
+        XCTAssertTrue(fits("2027-07", [.month, .year]))
+        XCTAssertFalse(fits("2027-07", american), "the day is missing")
+        XCTAssertFalse(fits("14:30", american))
+        XCTAssertFalse(fits("2027-07-05", [.hour, .minute]))
+        XCTAssertTrue(fits("14:30", american + [.hour, .minute]), "the day may be there already")
     }
 
     func testTypesEveryPartInFull() {
@@ -97,6 +146,8 @@ final class DateFieldTests: XCTestCase {
         XCTAssertFalse(told("2027-07-05", "0002-07-05"))
         XCTAssertFalse(told("14:30", "02:30"))
         XCTAssertFalse(told("2027-07-05", nil))
+        XCTAssertTrue(told("2027-07-05", "2027-07"), "a field for a month")
+        XCTAssertFalse(told("2027-07", "2027-08"))
     }
 
     func testATypedDateGoesToItsField() {
@@ -114,5 +165,7 @@ final class DateFieldTests: XCTestCase {
         XCTAssertNil(field("2027-07-05", pressed: seen[0]), "a text field takes any text")
         XCTAssertEqual(field("3", "Guests"), 4)
         XCTAssertNil(field("2027-07-05", "Guests"))
+        for role in ["DateTimeArea", "DateField", "TimeField", "AXDateField"] { XCTAssertTrue(DateField.isOne(role: role), role) }
+        for role in ["TextField", "Incrementor", "", "SearchField"] { XCTAssertFalse(DateField.isOne(role: role), role) }
     }
 }

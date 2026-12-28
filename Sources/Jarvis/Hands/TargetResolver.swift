@@ -29,14 +29,14 @@ public enum TargetResolver {
     private static let interactiveRoles: Set<String> = [
         "button", "link", "checkbox", "radiobutton", "popupbutton", "menubutton", "menuitem", "menubaritem",
         "textfield", "textarea", "searchfield", "securetextfield", "combobox", "switch", "slider",
-        "tab", "tabbutton", "disclosuretriangle", "incrementor", "datetimearea", "segment", "cell", "row", "toolbarbutton"
+        "tab", "tabbutton", "disclosuretriangle", "incrementor", "datetimearea", "datefield", "timefield", "segment", "cell", "row", "toolbarbutton"
     ]
 
     private static let roleSynonyms: [String: [String]] = [
         "button": ["button", "popupbutton", "menubutton", "toolbarbutton", "tabbutton", "disclosuretriangle"],
         "link": ["link"],
-        "field": ["textfield", "textarea", "searchfield", "combobox", "securetextfield", "datetimearea"],
-        "input": ["textfield", "textarea", "searchfield", "combobox", "securetextfield", "datetimearea"],
+        "field": ["textfield", "textarea", "searchfield", "combobox", "securetextfield", "datetimearea", "datefield", "timefield"],
+        "input": ["textfield", "textarea", "searchfield", "combobox", "securetextfield", "datetimearea", "datefield", "timefield"],
         "textfield": ["textfield", "textarea", "searchfield", "combobox"],
         "text": ["textfield", "textarea", "statictext"],
         "search": ["searchfield", "textfield"],
@@ -92,7 +92,7 @@ public enum TargetResolver {
 
     static func holdsAChoice(role: String, value: String?) -> Bool {
         isTextField(role: role) || isSwitch(role: role, value: value)
-            || kinds(role).contains { ["combobox", "popupbutton", "radiobutton", "slider", "spinner", "stepper", "incrementor", "datetimearea"].contains($0) }
+            || kinds(role).contains { ["combobox", "popupbutton", "radiobutton", "slider", "spinner", "stepper", "incrementor", "datetimearea", "datefield", "timefield"].contains($0) }
     }
 
     static func isTab(role: String) -> Bool { kinds(role).contains { ["tab", "tabbutton"].contains($0) } }

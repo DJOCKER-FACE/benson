@@ -1,18 +1,15 @@
 {
   "comment": "What the next release brings, for the people who use Benson: one to four short lines for each system, in plain words. The app shows them once after the update, and the release signs them into benson-update.json for copies that ask before they update. `important` is one sentence about what this update mends when it should not wait, and empty for every other release. `version` has to be the version that is released.",
-  "version": "1.2.2",
-  "important": "Fixes two faults: a muted Mac could listen again, and words typed on Windows could land in another app.",
+  "version": "1.2.3",
+  "important": "",
   "mac": [
-    "Muted stays muted, also when headphones connect",
-    "Windows move in the order you say them"
+    "Dates and times in forms go in part by part, and Benson checks them",
+    "The AI model from the setup stays after a restart"
   ],
   "windows": [
-    "The field to type in has the keyboard as soon as the shortcut opens it",
-    "Windows move in the order you say them"
+    "Dates and times in forms go in part by part, and Benson checks them"
   ],
   "linux": [
-    "A card says when an update waits for a restart",
-    "Windows move in the order you say them",
-    "Copy and Close can be read on the light reply card"
+    "Dates and times in forms go in part by part, and Benson checks them"
   ]
 }

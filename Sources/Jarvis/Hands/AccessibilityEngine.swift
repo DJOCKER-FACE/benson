@@ -645,7 +645,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXSliderRole as String,
         "AXDisclosureTriangle",
         "AXIncrementor",
-        DateField.role,
+        "AXDateTimeArea",
+        "AXDateField",
+        "AXTimeField",
         "AXLink",
         "AXTab",
         "AXSearchField",
@@ -666,7 +668,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXPopUpButtonRole as String,
         "AXTab",
         "AXIncrementor",
-        DateField.role
+        "AXDateTimeArea",
+        "AXDateField",
+        "AXTimeField"
     ]
 
     private static let toggleValueRoles: Set<String> = [
@@ -722,8 +726,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXCheckBoxRole as String,
         "AXSwitch",
         kAXRadioButtonRole as String,
-        // Its small boxes mean nothing one by one.
-        DateField.role
+        // Their small boxes mean nothing one by one.
+        "AXDateTimeArea",
+        "AXDateField",
+        "AXTimeField"
     ]
 
     private static let scrollableContainerRoles: Set<String> = [
@@ -2997,7 +3003,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
 
         let what = TargetResolver.describe(role: snap?.role ?? "", title: snap?.title ?? "", redactSecrets: privacyShieldEnabled)
-        if stringAttr(el, kAXRoleAttribute) == DateField.role {
+        if DateField.roles.contains(stringAttr(el, kAXRoleAttribute) ?? "") {
             // Its boxes take keys, and keys go to the app in front.
             if backgroundOnly, NSWorkspace.shared.frontmostApplication?.processIdentifier != app { return (false, snap?.center, "\(what) can only be filled in when its app is in front.") }
             if InputInjector.shared.isSecureInputActive() { return (false, snap?.center, "Paused: macOS Secure Input active") }
@@ -3303,7 +3309,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func formattedValueAttr(_ el: AXUIElement, role: String) -> String? {
-        if role == DateField.role { return dateHeld(in: el)?.text }
+        if DateField.roles.contains(role) { return dateHeld(in: el)?.text }
         var val: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &val) == .success, let val else {
             return nil
