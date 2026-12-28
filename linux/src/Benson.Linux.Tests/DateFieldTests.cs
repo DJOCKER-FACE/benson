@@ -23,7 +23,7 @@ public class DateFieldTests
     [TestCase("date", true)]
     [TestCase("time", true)]
     [TestCase("datetime-local", true)]
-    [TestCase("month", false)]
+    [TestCase("month", true)]
     [TestCase("week", false)]
     [TestCase("number", false)]
     [TestCase(null, false)]
@@ -35,6 +35,7 @@ public class DateFieldTests
     {
         Assert.That(Shown(Chromium("05", 5, 1, 31), Chromium("07", 7, 1, 12), Chromium("2027", 2027, 1, 275760)), Is.EqualTo("2027-07-05"));
         Assert.That(Shown(Chromium("02", 2, 1, 12), Chromium("30", 30, 0, 59), Chromium("PM", 2, 1, 2)), Is.EqualTo("14:30"));
+        Assert.That(Shown(Chromium("July", 7, 1, 12), Chromium("2027", 2027, 1, 275760)), Is.EqualTo("2027-07"));
         Assert.That(Shown(Chromium("", 0, 1, 31), Chromium("07", 7, 1, 12), Chromium("2027", 2027, 1, 275760)), Is.Null, "one that is not complete holds nothing");
     }
 

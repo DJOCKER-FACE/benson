@@ -32,11 +32,17 @@ public class DateFieldTests
     }
 
     [Test]
+    public void ReadsAMonth()
+    {
+        foreach (string text in new[] { "2027-07", "07/2027", "7/2027", "July 2027", "Jul 2027" }) Assert.That(Read(text), Is.EqualTo("2027-07"), text);
+    }
+
+    [Test]
     public void LeavesAloneWhatIsNoWholeDate()
     {
         foreach (string text in new[]
         {
-            "", "07", "2027", "July", "July 5", "7/5", "7/5/27", "2027-02-30", "2027-13-01", "25:10", "14:75", "13 pm", "next week", "Robin Vale", "call 555 123 4567", "1.2.3", "version 2027",
+            "", "07", "2027", "July", "July 5", "7/5", "7/5/27", "2027-02-30", "2027-13-01", "2027-13", "13/2027", "next July 2027", "25:10", "14:75", "13 pm", "next week", "Robin Vale", "call 555 123 4567", "1.2.3", "version 2027",
             string.Concat(Enumerable.Repeat("2027-07-05 ", 9))
         })
             Assert.That(Read(text), Is.Null, text);
@@ -128,6 +134,8 @@ public class DateFieldTests
         Assert.That(Told("2027-07-05", "0002-07-05"), Is.False);
         Assert.That(Told("14:30", "02:30"), Is.False);
         Assert.That(Told("2027-07-05", null), Is.False);
+        Assert.That(Told("2027-07-05", "2027-07"), "a field for a month");
+        Assert.That(Told("2027-07", "2027-08"), Is.False);
     }
 
     /// <summary>What the model reads is the same on every system.</summary>
@@ -158,13 +166,51 @@ public class DateFieldTests
         Assert.That(DateField.Layouts(twoDays, Date("2027-03-02 14:30"), American)[0], Is.EqualTo(new[] { Month, Day, Year, Hour, Minute, Half }), "only two days can be chosen, and one of two halves");
     }
 
+    /// <summary>What Chrome tells of its boxes, for the fields of a page.</summary>
     [Test]
-    public void AMonthOrTwoNumbersAreNoDate()
+    public void ABoxThatTellsItsNumbersNeedsNoGuess()
+    {
+        static IReadOnlyList<DatePart>? Parts(DatePart[] order, params (int Min, int Max)[] ranges) =>
+            DateField.Layouts([.. ranges.Select(r => Box(r.Min, r.Max))], new WrittenDate(new(2000, 1, 1), new(1, 1, 1)), order).FirstOrDefault();
+        (int, int) year = (1, 275760), month = (1, 12), day = (1, 31), minute = (0, 59), half = (1, 2);
+        Assert.That(Parts(American, month, day, year), Is.EqualTo(American));
+        Assert.That(Parts(American, day, month, year), Is.EqualTo(European), "whatever the language of the system");
+        Assert.That(Parts(American, year, month, day), Is.EqualTo(new[] { Year, Month, Day }));
+        Assert.That(Parts(American, (1, 12), minute, half), Is.EqualTo(new[] { Hour, Minute, Half }));
+        Assert.That(Parts(American, half, (1, 12), minute), Is.EqualTo(new[] { Half, Hour, Minute }));
+        Assert.That(Parts(American, (0, 23), minute), Is.EqualTo(new[] { Hour, Minute }));
+        Assert.That(Parts(American, (0, 23), minute, minute), Is.EqualTo(new[] { Hour, Minute, Second }));
+        Assert.That(Parts(American, month, day, year, (1, 12), minute, half), Is.EqualTo(new[] { Month, Day, Year, Hour, Minute, Half }));
+        Assert.That(Parts(American, month, year), Is.EqualTo(new[] { Month, Year }));
+        Assert.That(Parts(American, year, month), Is.EqualTo(new[] { Year, Month }));
+        Assert.That(Parts(European, (5, 9), (3, 4), (2027, 2028)), Is.EqualTo(European), "a page that allows a few days only");
+        Assert.That(Parts(American, (1, 53), year), Is.Null, "a week");
+        Assert.That(Parts(American, month), Is.Null);
+    }
+
+    [Test]
+    public void AFieldTakesWhatItHasBoxesFor()
+    {
+        static bool Fits(string text, params (int Min, int Max)[] ranges) => DateField.Layouts([.. ranges.Select(r => Box(r.Min, r.Max))], Date(text), American).Count > 0;
+        (int, int) year = (1, 275760), month = (1, 12), day = (1, 31), hour = (0, 23), minute = (0, 59);
+        Assert.That(Fits("2027-07-05", month, day, year));
+        Assert.That(Fits("2027-07-05", month, year));
+        Assert.That(Fits("2027-07", month, year));
+        Assert.That(Fits("2027-07", month, day, year), Is.False, "the day is missing");
+        Assert.That(Fits("14:30", month, day, year), Is.False);
+        Assert.That(Fits("2027-07-05", hour, minute), Is.False);
+        Assert.That(Fits("14:30", month, day, year, hour, minute), "the day may be there already");
+        Assert.That(DateField.Held([7, 2027], [Month, Year])?.Text, Is.EqualTo("2027-07"));
+    }
+
+    [Test]
+    public void TwoNumbersOrAWeekAreNoDate()
     {
         Assert.That(DateField.IsMadeOf(DayFirst));
         Assert.That(DateField.IsMadeOf([Box(0, 23), Box(0, 59)]));
         Assert.That(DateField.IsMadeOf([Box(1, 12), Box(0, 59), Box(1, 2)]));
-        Assert.That(DateField.IsMadeOf([Box(1, 12), Box(1, 275760)]), Is.False, "a month and its year");
+        Assert.That(DateField.IsMadeOf([Box(1, 12), Box(1, 275760)]), "a month and its year");
+        Assert.That(DateField.IsMadeOf([Box(1, 12), Box(1, 9)]), Is.False, "guests and rooms");
         Assert.That(DateField.IsMadeOf([Box(1, 53), Box(1, 275760)]), Is.False, "a week");
         Assert.That(DateField.IsMadeOf([Box(0, 0), Box(0, 0), Box(0, 0)]), Is.False, "fields for numbers that say nothing");
         Assert.That(DateField.IsMadeOf([Box(0, 100), Box(0, 100), Box(0, 100)]), Is.False);
@@ -181,6 +227,11 @@ public class DateFieldTests
         Assert.That(Shown(null, Box(1, 31, 5), Box(1, 12, 7), Box(1, 275760, 2027)), Is.EqualTo("2027-07-05"));
         Assert.That(Shown(null, Box(1, 12, 2), Box(0, 59, 30), Box(1, 2, 2, "PM")), Is.EqualTo("14:30"));
         Assert.That(Shown(null, Box(0, 23, 0), Box(0, 59, 0)), Is.EqualTo("00:00"));
+        Assert.That(Shown("2020-01-02", Box(1, 31, 5), Box(1, 12, 7), Box(1, 275760, 2027)), Is.EqualTo("2027-07-05"), "the whole is told too late");
+        Assert.That(Shown("2020-01", Box(1, 12, 7, "July"), Box(1, 275760, 2027)), Is.EqualTo("2027-07"));
+        Assert.That(Shown("", Box(1, 12, 3), new("0") { Number = 0, Min = 1, Max = 31 }, Box(1, 275760, 2027)), Is.Null, "Chrome's empty box says 0");
+        Assert.That(Shown("", Box(1, 12, 12), Box(0, 59, 0), Box(1, 2, 1, "AM")), Is.EqualTo("00:00"));
+        Assert.That(Shown("", Box(0, 23, 14), new("0") { Number = 0, Min = 0, Max = 59 }), Is.Null);
         // Firefox tells the texts and no more.
         Assert.That(Shown(null, new("25"), new("07"), new("2027")), Is.EqualTo("2027-07-25"));
         Assert.That(Shown(null, new("05"), new("07"), new("2027")), Is.EqualTo("05/07/2027"), "nobody knows which is the month");

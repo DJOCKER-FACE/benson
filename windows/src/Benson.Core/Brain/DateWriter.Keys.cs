@@ -13,6 +13,9 @@ internal sealed partial class DateWriter
     private async Task<ToolExecResult> ByKeysAsync(CancellationToken ct)
     {
         var old = DatePicker.Pieces(Whole());
+        // A day cannot be left out where there is a place for it.
+        bool isMonth = _wanted.Day is { Day: null };
+        if (isMonth && WrittenDate.Read(Whole(), _likely)?.Day?.Day is not null) return NotADate();
         var parts = new SortedDictionary<int, DatePart>();
         bool hasHalf = false;
         int? Target(int piece) => DateField.Number(parts[piece], _wanted, hasHalf) ?? (piece < old.Count ? DatePicker.NumberOf(old[piece], parts[piece]) : null);
@@ -32,6 +35,7 @@ internal sealed partial class DateWriter
                 parts[here.Piece] = here.Part;
                 hasHalf |= here.HasHalf;
                 if (Target(here.Piece) is { } number) await PutAsync(here.Piece, here.Part, number).ConfigureAwait(false);
+                if (isMonth && here.Part == DatePart.Day) return NotADate();
             }
             // Should typing go on to the next part by itself, every second one would be left out. The second time round it is not helped on.
             if (!isAgain && !IsDone()) _input.PressKey("right");

@@ -86,7 +86,8 @@ internal sealed partial class DateWriter
             bool isIn = await TypeAllAsync(parts, ct).ConfigureAwait(false);
             if (_app.IsSecureInputEnabled()) return new(false, SecureInput);
             bool isRight() => DateField.Detail(_what, _wanted, holds = HeldNow(parts)).Ok;
-            if (isIn ? await WaitsAsync(DateField.TellsMs, isRight, ct).ConfigureAwait(false) : isRight()) break;
+            bool isWell = isIn ? await WaitsAsync(DateField.TellsMs, isRight, ct).ConfigureAwait(false) : isRight();
+            if (isWell && (layouts.Count == 1 || !await WholeSaysOtherwiseAsync(reading.Whole, ct).ConfigureAwait(false))) break;
             // Without a day there is no order that could be wrong.
             if (_wanted.Day is null || !parts.Contains(DatePart.Day)) break;
         }
@@ -94,9 +95,22 @@ internal sealed partial class DateWriter
         return new(ok, detail);
     }
 
+    /// <summary>
+    /// With so few days to choose from that a day looks like a month, the boxes read as whatever they were taken for. The
+    /// field as a whole knows better, unless it still tells what was in it before.
+    /// </summary>
+    private async Task<bool> WholeSaysOtherwiseAsync(string? before, CancellationToken ct)
+    {
+        string? whole = null;
+        bool isRight() => (whole = _app.ReadDate(_field)?.Whole) is { Length: > 0 } says && DateField.Detail(_what, _wanted, WrittenDate.Read(says, _likely)).Ok;
+        return before is not null && !await WaitsAsync(DateField.TellsMs, isRight, ct).ConfigureAwait(false) && whole is { Length: > 0 } && whole != before;
+    }
+
     private WrittenDate? HeldNow(IReadOnlyList<DatePart> parts)
     {
         if (_app.ReadDate(_field) is not { Problem: null } now) return null;
+        // Chromium can tell an old date for the field as a whole after its boxes have changed.
+        if (now.BoxesTell) return DateField.Held(now.Boxes, parts);
         if (now.Whole is { Length: > 0 } whole) return WrittenDate.Read(whole, _likely);
         int? half = DateField.Number(DatePart.Half, _wanted, hasHalf: true);
         // Only its word is known, and nobody asked for a time.
@@ -174,6 +188,8 @@ internal sealed partial class DateWriter
     /// <summary>A box can lose a digit that comes while it is getting the keyboard, so it is asked, and typed into once more.</summary>
     private async Task<bool> TypeAsync(int box, int number, string digits, CancellationToken ct)
     {
+        // The number alone would not show then that the keys have arrived.
+        if (Box(box)?.Holds == number) return true;
         for (int attempt = 0; attempt < 2; attempt++)
         {
             if (!await BringAsync(box, ct).ConfigureAwait(false) || _app.IsSecureInputEnabled()) continue;
@@ -219,7 +235,7 @@ internal sealed partial class DateWriter
     /// <summary>It is written with the year first, which means the same everywhere. The field shows it in its own way.</summary>
     private async Task<ToolExecResult> AsTextAsync(DateReading before, CancellationToken ct)
     {
-        if (_wanted.Day is null) return NotADate();
+        if (_wanted.Day?.Day is null) return NotADate();
         var day = _wanted with { Time = null };
         _app.SetDate(_field, day.Text);
         bool ok = await WaitsAsync(DateField.TellsMs, () => _app.ReadDate(_field)?.Whole is { } now && Says(now, before.Whole), ct).ConfigureAwait(false);

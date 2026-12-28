@@ -7,7 +7,8 @@ namespace Benson.Core.Accessibility;
 /// <summary>A day, a time, or both, as somebody writes it.</summary>
 public sealed partial record WrittenDate(WrittenDate.CalendarDay? Day = null, WrittenDate.ClockTime? Time = null)
 {
-    public readonly record struct CalendarDay(int Year, int Month, int Day);
+    /// <param name="Day">Without it this is a month, as "July 2027".</param>
+    public readonly record struct CalendarDay(int Year, int Month, int? Day = null);
     public readonly record struct ClockTime(int Hour, int Minute, int Second = 0);
 
     private const int Longest = 60;
@@ -57,6 +58,9 @@ public sealed partial record WrittenDate(WrittenDate.CalendarDay? Day = null, Wr
             bool dayFirst = order.ToList().IndexOf(DatePart.Day) < order.ToList().IndexOf(DatePart.Month);
             return dayFirst ? Existing(c, b, a) ?? Existing(c, a, b) : Existing(c, a, b) ?? Existing(c, b, a);
         }
+        if (YearAndMonth().Match(text) is { Success: true } byYear) return ExistingMonth(Number(byYear.Groups[1]), Number(byYear.Groups[2]));
+        if (MonthAndYear().Match(text) is { Success: true } byMonth) return ExistingMonth(Number(byMonth.Groups[2]), Number(byMonth.Groups[1]));
+        if (NamedMonth().Match(text) is { Success: true } named) return MonthIn(named.Groups[1].Value) is { } only ? ExistingMonth(Number(named.Groups[2]), only) : null;
         // With the month as a word. Nothing is filled in that is not there.
         var numbers = Digits().Matches(text).Select(m => m.Value).ToList();
         if (numbers.Where(n => n.Length == 4).ToList() is not [var year] || numbers.Where(n => n.Length <= 2).ToList() is not [var day] || numbers.Count != 2) return null;
@@ -80,10 +84,12 @@ public sealed partial record WrittenDate(WrittenDate.CalendarDay? Day = null, Wr
     internal static CalendarDay? Existing(int year, int month, int day) =>
         year is >= 1 and <= 9999 && month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(year, month) ? new CalendarDay(year, month, day) : null;
 
+    private static CalendarDay? ExistingMonth(int year, int month) => year >= 1 && month is >= 1 and <= 12 ? new CalendarDay(year, month) : null;
+
     /// <summary>"2027-07-05 14:30", which is also how it can be written into the field again.</summary>
     public string Text => string.Join(' ', new[]
     {
-        Day is { } d ? string.Create(CultureInfo.InvariantCulture, $"{d.Year:0000}-{d.Month:00}-{d.Day:00}") : null,
+        Day is { } d ? string.Create(CultureInfo.InvariantCulture, $"{d.Year:0000}-{d.Month:00}") + (d.Day is { } of ? string.Create(CultureInfo.InvariantCulture, $"-{of:00}") : string.Empty) : null,
         Time is { } t ? string.Create(CultureInfo.InvariantCulture, $"{t.Hour:00}:{t.Minute:00}") + (t.Second > 0 ? string.Create(CultureInfo.InvariantCulture, $":{t.Second:00}") : string.Empty) : null
     }.OfType<string>());
 
@@ -95,6 +101,15 @@ public sealed partial record WrittenDate(WrittenDate.CalendarDay? Day = null, Wr
 
     [GeneratedRegex(@"^([0-9]{1,4})\s?[-/.\s]\s?([0-9]{1,2})\s?[-/.\s]\s?([0-9]{1,4})\.?$")]
     private static partial Regex InNumbers();
+
+    [GeneratedRegex("^([0-9]{4})[-/.]([0-9]{1,2})$")]
+    private static partial Regex YearAndMonth();
+
+    [GeneratedRegex("^([0-9]{1,2})[-/.]([0-9]{4})$")]
+    private static partial Regex MonthAndYear();
+
+    [GeneratedRegex(@"^(\p{L}[\p{L}\p{M}]*\.?)\s+([0-9]{4})$")]
+    private static partial Regex NamedMonth();
 
     [GeneratedRegex("[0-9]+")]
     private static partial Regex Digits();
@@ -125,8 +140,10 @@ public sealed record DateBox(string Text)
 
     public bool TellsRange => Min is not null && Max > Min;
 
-    /// <summary>The number in it. An empty one can say that it holds 0.</summary>
-    public int? Holds => Number is { } n && (Text.Length > 0 || n > 0) ? (int)Math.Round(n) : Digits(Text);
+    /// <summary>Nothing is in it. Chrome's then says the number 0 with the text "0". A zero of its own would be written "00" there.</summary>
+    public bool IsEmpty => Number is { } n ? n < (Min ?? 0) || (n == 0 && Text is "" or "0") : Text.Length == 0;
+
+    public int? Holds => IsEmpty ? null : Number is { } n ? (int)Math.Round(n) : Digits(Text);
 
     /// <summary>In whatever digits the language has.</summary>
     internal static int? Digits(string text)
@@ -160,6 +177,9 @@ public sealed record DateReading(DateWay Way, string? Whole, IReadOnlyList<DateB
     /// <summary>Why nothing may be put into it, in words for the model.</summary>
     public string? Problem { get; init; }
     public bool HasKeyboard { get; init; }
+
+    /// <summary>Every box says which numbers it takes, and so what is in the field.</summary>
+    public bool BoxesTell => Boxes.Count > 0 && Boxes.All(b => b is { Min: { } min, Max: { } max } && max >= min && max > 0);
 
     public static DateReading Refused(string why) => new(DateWay.Boxes, null, []) { Problem = why };
 }
@@ -216,9 +236,9 @@ public static class DateField
         IEnumerable<DatePart>? kinds = numbers switch
         {
             2 when wanted.Time is not null => Clock.Take(2),
-            3 when !hasHalf && wanted.Day is not null => order,
+            3 when !hasHalf && wanted.Day?.Day is not null => order,
             3 when (hasHalf && wanted.Time is not null) || wanted.Time?.Second > 0 => Clock,
-            5 or 6 => isTimeFirst ? Clock.Take(numbers - 3).Concat(order) : order.Concat(Clock.Take(numbers - 3)),
+            5 or 6 when wanted.Day is null || wanted.Day?.Day is not null => isTimeFirst ? Clock.Take(numbers - 3).Concat(order) : order.Concat(Clock.Take(numbers - 3)),
             _ => null
         };
         if (kinds is null) return null;
@@ -239,6 +259,8 @@ public static class DateField
             var all = Orders(likely).Select(order => Parts(halves, wanted, order)).OfType<IReadOnlyList<DatePart>>().ToList();
             // Three numbers can be a time with its seconds as well.
             if (wanted.Time is not null && boxes.Count == 3 && !halves.Contains(true)) all.Add(Clock);
+            // A month has two numbers as a time has, and only what they take tells them apart.
+            if (boxes.Count == 2 && isTold && wanted.Day is not null) all.AddRange([[DatePart.Month, DatePart.Year], [DatePart.Year, DatePart.Month]]);
             if (boxes.Count >= 5) all.AddRange(Orders(likely).Select(order => Parts(halves, wanted, order, isTimeFirst: true)).OfType<IReadOnlyList<DatePart>>());
             var some = all.Where((parts, at) => all.FindIndex(o => o.SequenceEqual(parts)) == at && (!isTold || Fits(boxes, parts, null))).ToList();
             if (some.Count == 0) continue;
@@ -253,7 +275,7 @@ public static class DateField
         var sure = boxes.Select(b => b.IsHalf ?? (!b.TellsRange && b.Text.Length > 0 && DateBox.Digits(b.Text) is null)).ToList();
         if (sure.Contains(true)) return [sure];
         // It takes one of two. So does the day where only two days can be chosen.
-        var maybe = Enumerable.Range(0, boxes.Count).Where(i => boxes[i] is { IsHalf: null, TellsRange: true } b && b.Max - b.Min <= 1 && DateBox.Digits(b.Text) is null).ToList();
+        var maybe = Enumerable.Range(0, boxes.Count).Where(i => boxes[i] is { IsHalf: null, TellsRange: true } b && b.Max - b.Min <= 1 && (b.IsEmpty || DateBox.Digits(b.Text) is null)).ToList();
         return [.. maybe.Select(i => (IReadOnlyList<bool>)[.. boxes.Select((_, at) => at == i)]), sure];
     }
 
@@ -274,16 +296,18 @@ public static class DateField
                 DatePart.Minute or DatePart.Second => (0, 59),
                 _ => (0, 2)
             };
-            if (min < least || max > most) return false;
+            if (min < least || max > most || (part == DatePart.Year && max <= 1000)) return false;
             return part == DatePart.Half || wanted is null || Number(part, wanted, hasHalf) is not { } number || (number >= min && number <= max);
         });
     }
 
-    /// <summary>Whether a day or a time can be made of these boxes, by the numbers that they take. A month or a week alone is none.</summary>
+    /// <summary>Whether a day, a month or a time can be made of these boxes, by the numbers that they take. A week is none.</summary>
     /// <param name="isMarked">The browser says in another way that they are the boxes of a date.</param>
     internal static bool IsMadeOf(IReadOnlyList<DateBox> boxes, bool isMarked = false)
     {
         if (boxes.Count is < 2 or > 7 || (!isMarked && boxes.Any(b => b is { Min: null } or { Max: null } or { Min: 0, Max: 0 }))) return false;
+        // Two small numbers can be guests and rooms. The page can allow so little time that only the minutes of one hour are left.
+        if (!isMarked && !boxes.Any(b => b.Max > 1000 || b is { Min: 0, Max: 59 } || b.Min == b.Max)) return false;
         return Layouts(boxes, new WrittenDate(new(2000, 1, 1), new(1, 1, 1)), American).Count > 0;
     }
 
@@ -323,6 +347,11 @@ public static class DateField
             if (WrittenDate.Existing(In(DatePart.Year) ?? 0, In(DatePart.Month) ?? 0, d) is not { } existing) return null;
             day = existing;
         }
+        else if (In(DatePart.Year) is { } year && In(DatePart.Month) is { } month)
+        {
+            if (WrittenDate.Existing(year, month, 1) is not { } first) return null;
+            day = first with { Day = null };
+        }
         if (In(DatePart.Hour) is { } hour)
         {
             // Some count to 24 and others from 0 to 11.
@@ -336,7 +365,7 @@ public static class DateField
     /// <summary>What the boxes hold when each is for the part that <paramref name="parts"/> says.</summary>
     /// <param name="half">Tells the half of the day for a box that has only a word for it.</param>
     internal static WrittenDate? Held(IReadOnlyList<DateBox> boxes, IReadOnlyList<DatePart> parts, Func<DateBox, int?>? half = null) =>
-        Held([.. boxes.Zip(parts, (box, part) => part != DatePart.Half ? box.Holds : box.TellsRange ? box.Holds is { } n ? n - (int)box.Min!.Value : null : half?.Invoke(box))], parts);
+        Held([.. boxes.Zip(parts, (box, part) => part != DatePart.Half ? box.Holds : box.TellsRange ? box.Holds is { } n && n >= box.Min ? n - (int)box.Min!.Value : null : half?.Invoke(box))], parts);
 
     /// <summary>
     /// What the list says of a field: "2027-07-05 14:30" where that is certain, else its parts as they are shown, and nothing
@@ -345,9 +374,11 @@ public static class DateField
     public static string? Shown(DateReading field, IReadOnlyList<DatePart>? likely = null)
     {
         likely ??= Order();
-        if (field.Whole is { Length: > 0 } whole) return WrittenDate.Read(whole, likely)?.Text ?? whole;
-        if (field.Way != DateWay.Boxes || field.Boxes.Count == 0 || field.Boxes.Any(b => b.Text.Length == 0 && b.Holds is null)) return null;
         var any = new WrittenDate(new(2000, 1, 1), new(1, 1, 1));
+        // Chromium can tell an old date for the field as a whole after its boxes have changed.
+        if (field.BoxesTell && Layouts(field.Boxes, any, likely) is [var known]) return Held(field.Boxes, known)?.Text;
+        if (field.Whole is { Length: > 0 } whole) return WrittenDate.Read(whole, likely)?.Text ?? whole;
+        if (field.Way != DateWay.Boxes || field.Boxes.Count == 0 || field.Boxes.Any(b => b.IsEmpty)) return null;
         var says = Layouts(field.Boxes, any, likely).Select(parts => Held(field.Boxes, parts)?.Text).OfType<string>().Distinct().ToList();
         bool isDay = field.Boxes.Any(b => b.TellsRange || DateBox.Digits(b.Text) > 99);
         if (isDay && says is [var one]) return one;
@@ -368,7 +399,7 @@ public static class DateField
     {
         if (holds is null) return (false, $"{what} is not complete after {wanted.Text}. It may want a date and a time, such as 2027-03-04 14:30.");
         // It may hold more or less than was written: a day has no time, and a time without seconds has none.
-        bool isDay = holds.Day is not { } day || wanted.Day is not { } ofDay || day == ofDay;
+        bool isDay = holds.Day is not { } day || wanted.Day is not { } ofDay || (day.Year == ofDay.Year && day.Month == ofDay.Month && (day.Day is null || day.Day == ofDay.Day));
         bool isTime = holds.Time is not { } time || wanted.Time is not { } ofTime || (time.Hour == ofTime.Hour && time.Minute == ofTime.Minute && (time.Second == 0 || time.Second == ofTime.Second));
         return isDay && isTime ? (true, $"{what} now holds {holds.Text}") : (false, $"{what} did not take {wanted.Text}: it now holds {holds.Text}.");
     }

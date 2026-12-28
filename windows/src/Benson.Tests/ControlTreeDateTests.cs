@@ -19,7 +19,7 @@ public class ControlTreeDateTests
     private static ControlNode Box(string name, string text, double min, double max, bool hasFocus = false) => new()
     {
         Type = UiaType.Spinner, Name = name, Value = text, IsReadOnly = false, HasFocus = hasFocus, CanFocus = true, Box = new RectD(110, 100, 20, 20), Key = name,
-        Number = DateBox.Digits(text) ?? 0, AskRange = () => (min, max)
+        Number = DateBox.Digits(text) ?? (text == "PM" ? 2 : 0), AskRange = () => (min, max)
     };
 
     private static ControlNode Page(string name, string? value, int type, params ControlNode[] inside) =>
@@ -65,11 +65,19 @@ public class ControlTreeDateTests
         Assert.That((field.Role, field.Value), Is.EqualTo((DateField.Role, "2027-07-05 14:30")));
     }
 
-    /// <summary>A month or a week alone is no date, and neither is anything else that is made of numbers.</summary>
+    /// <summary>The month is a word there, and its box still tells which one it is.</summary>
+    [Test]
+    public void ChromesMonth()
+    {
+        var month = new ControlNode { Type = UiaType.Spinner, Name = "Month", Value = "July", Number = 7, Box = new RectD(110, 100, 60, 20), Key = "month", AskRange = () => (1, 12) };
+        var field = Only(Chromium("From", "2027-07", UiaType.Edit, month, Box("Year", "2027", 1, 275760)));
+        Assert.That((field.Role, field.Value), Is.EqualTo((DateField.Role, "2027-07")));
+    }
+
+    /// <summary>A week is no date, and neither is anything else that is made of numbers.</summary>
     [Test]
     public void OtherFieldsStayWhatTheyAre()
     {
-        Assert.That(ControlTree.DateOf(Chromium("Month", "2027-07", UiaType.Edit, Box("Month", "July", 1, 12), Box("Year", "2027", 1, 275760))), Is.Null);
         Assert.That(ControlTree.DateOf(Chromium("Week", "2027-W27", UiaType.Edit, Box("Week", "27", 1, 53), Box("Year", "2027", 1, 275760))), Is.Null);
         Assert.That(ControlTree.DateOf(Page("Size", "", UiaType.Group, Box("Width", "100", 1, 5000), Box("Height", "80", 1, 5000))), Is.Null);
         Assert.That(ControlTree.DateOf(Page("Rooms", null, UiaType.Group, Box("Adults", "2", 1, 12), Box("Children", "0", 0, 12), Box("Rooms", "1", 1, 9))), Is.Null, "a group that has no value itself");

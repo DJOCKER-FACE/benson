@@ -161,7 +161,7 @@ internal static partial class Uia
     private static (double Min, double Max)? RangeOf(IUIAutomationElement e)
     {
         try { return e.GetCurrentPropertyValue(Smallest) is double min && e.GetCurrentPropertyValue(Largest) is double max && double.IsFinite(min) && double.IsFinite(max) ? (min, max) : null; }
-        catch (COMException) { return null; }
+        catch { return null; } // the window is read without it
     }
 
     /// <summary>What the date picker of an older program shows. It is the text of its window, which UI Automation may leave out.</summary>

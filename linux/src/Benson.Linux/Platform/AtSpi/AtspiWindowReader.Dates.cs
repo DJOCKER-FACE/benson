@@ -22,6 +22,10 @@ internal sealed partial class AtspiWindowReader
         return [.. fields.Zip(found).Where(f => f.Second.Now is not null).Select(f => (f.First, (IReadOnlySet<AtspiRef>)f.Second.Inside.ToHashSet(), DateField.Shown(f.Second.Now!), f.Second.Now!.Boxes.Any(b => b.HasKeyboard)))];
     }
 
-    /// <summary>Makes one control of each date field among these.</summary>
-    public async Task JoinDatesAsync(List<AtspiNode> controls) => AtspiDates.Join(controls, [], await DatesOfAsync(controls).ConfigureAwait(false));
+    /// <summary>Makes one control of each date field among these. When the app takes too long to tell of them, they stay as they are.</summary>
+    public async Task JoinDatesAsync(List<AtspiNode> controls, int atMostMs)
+    {
+        var dates = DatesOfAsync([.. controls]);
+        if (await Task.WhenAny(dates, Task.Delay(atMostMs)).ConfigureAwait(false) == dates && dates.IsCompletedSuccessfully) AtspiDates.Join(controls, [], dates.Result);
+    }
 }

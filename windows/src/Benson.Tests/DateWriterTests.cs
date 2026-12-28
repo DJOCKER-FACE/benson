@@ -111,6 +111,54 @@ public class DateWriterTests
         Assert.That(empty, Is.EqualTo(new ToolExecResult(false, "DateTimeArea \"Arrival\" is not complete after 2027-07-05. It may want a date and a time, such as 2027-03-04 14:30.")));
     }
 
+    [Test]
+    public void AMonth()
+    {
+        foreach (DatePart[] parts in new DatePart[][] { [M, Y], [Y, M] })
+        {
+            Expect(new FakeChromiumDate(parts, tellsWhole: true), "2027-07", "2027-07", "2027-07");
+            Expect(new FakeChromiumDate(parts, tellsWhole: false), "July 2027", "2027-07", "2027-07");
+            Expect(new FakeChromiumDate(parts, tellsWhole: true), "2027-07-05", "2027-07", "2027-07");
+        }
+        foreach (FakeDateField field in new FakeDateField[] { new FakeChromiumDate(American, tellsWhole: true).Filled(1, 2, 2020), new FakeFirefoxDate(American).Filled(1, 2, 2020), new FakeTextDate("en-US", new DateTime(2020, 1, 2)), new FakeOldPicker("en-US", "M/d/yyyy", new DateTime(2020, 1, 2)) })
+        {
+            Assert.That(Write(field, "July 2027").Output, Does.Contain("takes a full date or time"), "the day is missing");
+            Assert.That(field.Holds, Does.StartWith("2020-01-02"));
+        }
+    }
+
+    /// <summary>"00" has to be typed where an empty box says 0 already.</summary>
+    [TestCase("00:00")]
+    [TestCase("12:00")]
+    [TestCase("14:30")]
+    public void AnEmptyBoxThatSaysZeroIsStillEmpty(string time)
+    {
+        foreach (DatePart[] clock in new DatePart[][] { [H, Min], [H, Min, Half], [Half, H, Min] })
+        {
+            Expect(new FakeChromiumDate(clock, tellsWhole: true) { SaysZero = true, TellsEveryMs = 150 }, time, time, time);
+            foreach (var order in Orders)
+                Expect(new FakeChromiumDate([.. order, .. clock], tellsWhole: true) { SaysZero = true, OldWhole = "" }, $"2027-07-05 {time}", $"2027-07-05T{time}", $"2027-07-05 {time}", European);
+        }
+        Assert.That(Write(new FakeChromiumDate([H, Min], tellsWhole: true) { SaysZero = true, IsDeaf = true }, "00:00").Ok, Is.False);
+        Expect(new FakeChromiumDate([M, Y], tellsWhole: true) { SaysZero = true }, "2027-07", "2027-07", "2027-07");
+    }
+
+    [Test]
+    public void AWholeThatIsToldTooLateDoesNotMatter()
+    {
+        Expect(new FakeChromiumDate(European, tellsWhole: true) { OldWhole = "2020-01-02" }, "2027-07-05", "2027-07-05", "2027-07-05");
+        Assert.That(Write(new FakeChromiumDate(European, tellsWhole: true) { OldWhole = "2027-07-05", IsDeaf = true }, "2027-07-05").Ok, Is.False, "it can also be wrong the other way round");
+    }
+
+    /// <summary>A page can allow so few days that nobody can tell the box for the day from that for the month.</summary>
+    [Test]
+    public void AFewDaysOnly()
+    {
+        foreach (var likely in Orders)
+            foreach (string? old in new[] { null, "2020-01-02" })
+                Expect(new FakeChromiumDate(old is null ? European : likely, tellsWhole: true) { OldWhole = old }.Only(D, 5, 9).Only(M, 5, 8), "2027-07-05", "2027-07-05", "2027-07-05", likely);
+    }
+
     /// <summary>As in Vietnamese.</summary>
     [Test]
     public void TheTimeCanStandBeforeTheDay()

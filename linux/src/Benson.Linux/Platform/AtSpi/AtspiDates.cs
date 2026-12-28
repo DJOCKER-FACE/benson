@@ -17,8 +17,8 @@ internal static class AtspiDates
     /// <summary>So far up from a box is the field that it belongs to.</summary>
     private const int MostAround = 4;
 
-    /// <summary>A month or a week alone is no date.</summary>
-    public static bool IsDate(IReadOnlyDictionary<string, string> attributes) => attributes.GetValueOrDefault("text-input-type") is "date" or "time" or "datetime-local";
+    /// <summary>A week is no date.</summary>
+    public static bool IsDate(IReadOnlyDictionary<string, string> attributes) => attributes.GetValueOrDefault("text-input-type") is "date" or "time" or "datetime-local" or "month";
 
     /// <summary>The date field that a number field is a part of. Null when it is one by itself.</summary>
     public static async Task<AtspiRef?> AroundAsync(AtspiClient client, AtspiRef box)

@@ -105,6 +105,7 @@ internal abstract class FakePageDate : FakeDateField
         get
         {
             int? hour = Of(DatePart.Hour)?.Value;
+            if (Of(DatePart.Day) is null && Of(DatePart.Month) is { } month) return month.Value is { } m && Of(DatePart.Year)!.Value is { } y ? $"{y:0000}-{m:00}" : string.Empty;
             if (HasHalf) hour = Of(DatePart.Half)!.Value is { } half && hour is { } h ? h % 12 + 12 * half : null;
             return Iso(Of(DatePart.Year)?.Value, Of(DatePart.Month)?.Value, Of(DatePart.Day)?.Value, hour, Of(DatePart.Minute)?.Value, Of(DatePart.Day) is not null, Of(DatePart.Hour) is not null);
         }
@@ -128,6 +129,17 @@ internal sealed class FakeChromiumDate : FakePageDate
 {
     private readonly bool _tellsWhole;
     private readonly string[] _halves;
+
+    /// <summary>As seen in Chrome on the Mac: an empty box says 0, and its text is "0".</summary>
+    public bool SaysZero { get; init; }
+    /// <summary>As seen in Chrome on the Mac: the whole stays what it was when the boxes change.</summary>
+    public string? OldWhole { get; init; }
+    /// <summary>The page allows only these numbers.</summary>
+    public FakeChromiumDate Only(DatePart kind, int min, int max)
+    {
+        Parts[Parts.FindIndex(p => p.Kind == kind)] = new(kind, min, max);
+        return this;
+    }
 
     public FakeChromiumDate(IEnumerable<DatePart> parts, bool tellsWhole, params string[] halves)
     {
@@ -153,11 +165,11 @@ internal sealed class FakeChromiumDate : FakePageDate
         return this;
     }
 
-    protected override DateReading Says() => new(DateWay.Boxes, _tellsWhole ? Holds : null, [.. Parts.Select((p, i) =>
+    protected override DateReading Says() => new(DateWay.Boxes, OldWhole ?? (_tellsWhole ? Holds : null), [.. Parts.Select((p, i) =>
     {
         bool isHalf = p.Kind == DatePart.Half;
         int first = isHalf ? 1 : 0;
-        return new DateBox(isHalf ? p.Value is { } v ? _halves[v] : string.Empty : Format(p))
+        return new DateBox(p.Value is null ? SaysZero ? "0" : string.Empty : isHalf ? _halves[p.Value.Value] : Format(p))
         {
             Number = p.Value + first ?? 0, Min = p.Min + first, Max = p.Max + first, HasKeyboard = HasKeyboard && At == i, IsEnabled = p.IsEnabled
         };

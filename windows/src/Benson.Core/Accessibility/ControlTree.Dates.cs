@@ -16,7 +16,7 @@ public static partial class ControlTree
     {
         if (n.ClassName.Contains("SysDateTimePick32", StringComparison.OrdinalIgnoreCase)) return new(DateWay.Keys, n.Value, []) { HasKeyboard = n.HasFocus };
         if (n is { Type: UiaType.Custom, ClassName: "DatePicker", Value: { } text }) return new(DateWay.Text, text, []) { HasKeyboard = n.All().Any(c => c.HasFocus) };
-        if (n.Type is not (UiaType.Edit or UiaType.Group or UiaType.Custom) || n.Children.Count == 0) return null;
+        if (n.Type is not (UiaType.Edit or UiaType.Group) || n.Children.Count == 0) return null;
         bool isGecko = n.Children.Exists(IsGeckoBox);
         if (!isGecko && n.Value is null) return null;
         List<DateBox> boxes = [.. DateBoxesOf(n).Select(b => BoxOf(b, isGecko))];

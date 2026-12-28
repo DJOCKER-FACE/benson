@@ -13,6 +13,8 @@ internal sealed partial class LinuxAccessibilityEngine
     private const int MostAbove = 30;
     /// <summary>What is above has mostly been on screen before, so looking for it may not take long.</summary>
     private const int AboveMs = 120;
+    /// <summary>The list itself matters more than that a date in it is one line.</summary>
+    private const int DatesMs = 150;
 
     private async Task<List<AXNodeSnapshot>> OutsideViewAsync(AtspiClient client, AtspiNode page, IReadOnlyList<AtspiNode> shown, int atMostBelow)
     {
@@ -27,7 +29,7 @@ internal sealed partial class LinuxAccessibilityEngine
 
         var nodes = hidden.Select(r => new AtspiNode { Ref = r }).ToList();
         await Task.WhenAll(reader.DescribeAsync(nodes, withChildCount: false), reader.BoxesAsync(nodes)).ConfigureAwait(false);
-        await reader.JoinDatesAsync(nodes).ConfigureAwait(false);
+        await reader.JoinDatesAsync(nodes, DatesMs).ConfigureAwait(false);
         nodes.RemoveAll(n => n.Box is not { Width: >= 4, Height: >= 4 } || n.Name.Trim().Length == 0);
         return
         [
