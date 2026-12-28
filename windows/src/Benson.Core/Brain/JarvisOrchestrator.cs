@@ -1981,9 +1981,6 @@ public sealed partial class JarvisOrchestrator : IDisposable
     /// <param name="andItsCommands">The user said stop, so what the task has started and what still goes on is stopped as well.</param>
     private void CancelActiveWork(bool andItsCommands = false)
     {
-        CancelSpeculativeDraft();
-        ClearPauseState();
-        _safety.ForgetAgreement();
         CancellationTokenSource? cts, waitCts;
         Guid? stopped = null;
         lock (_lock)
@@ -1999,9 +1996,14 @@ public sealed partial class JarvisOrchestrator : IDisposable
             waitCts = _activeWaitCts; _activeWaitCts = null;
             _hasRunningTask = false;
         }
-        EndVoiceHold(null);
-        try { waitCts?.Cancel(); } catch { }
+        // The task itself comes first. Everything below ends a wait, and the step behind that wait would still be taken by a
+        // task that does not know yet that it is over.
         try { cts?.Cancel(); } catch { }
+        try { waitCts?.Cancel(); } catch { }
+        CancelSpeculativeDraft();
+        ClearPauseState();
+        EndVoiceHold(null);
+        _safety.ForgetAgreement();
         if (stopped is { } task) _commands.StopOf(task);
     }
 

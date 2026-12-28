@@ -395,6 +395,26 @@ public sealed class VoiceHoldTests
         Assert.That(Pressed(rig), Is.Zero);
     }
 
+    /// <summary>
+    /// The stop ended the wait first and the task a moment later. On a busy computer the step behind the wait got through:
+    /// a key was pressed after the stop. Here that moment lasts longer than the wait.
+    /// </summary>
+    [Test, CancelAfter(60_000)]
+    public async Task NoStepGetsThroughWhileTheStopIsUnderWay()
+    {
+        using var rig = await AboutToPress();
+        rig.Hum();
+        rig.Partial("no");
+        Assert.That(rig.State.IsHoldingForVoice, Is.True);
+        rig.State.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AppState.IsHoldingForVoice) && !rig.State.IsHoldingForVoice) Thread.Sleep(2_000);
+        };
+        rig.Brain.EmergencyStop();
+        await Task.Delay(500);
+        Assert.That(Pressed(rig), Is.Zero);
+    }
+
     [Test, CancelAfter(60_000)]
     public async Task AnAnswerDoesNotLandOnNewerWords()
     {
