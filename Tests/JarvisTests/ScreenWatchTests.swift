@@ -430,6 +430,31 @@ final class ScreenWatchTests: XCTestCase {
         XCTAssertEqual(ms, 0)
     }
 
+    /// As with the tabs of a page: what was pressed is out of view, and the page answers at once.
+    func testAnAnswerAtOnceIsSeenAfterScrollingToTheControl() async {
+        func scrollsAndPresses(_ answers: Bool) async -> (rest: RestOutcome, ms: Int) {
+            app = ScriptedApp()
+            app.hasPage = true
+            app.set((1...6).map { App.button("Row \($0)", 10, $0 * 40) } + [App.button("Form", 10, -300)])
+            let w = app.watch(), form = node(w, "Form")!
+            _ = await w.waitUntilReady {
+                self.app.set((1...6).map { App.button("Row \($0)", 10, $0 * 40 + 340) } + [App.button("Form", 10, 40)])
+                self.app.scrolledAt = self.app.nowMs + 1
+                return .ready(form)
+            }
+            w.beforeInput(.change, pressed: node(w, "Form"), byPress: true)
+            if answers { app.set([App.button("Form", 10, 40), App.field("First name", 10, 100), App.field("Last name", 10, 140), App.button("Send", 10, 180)]) }
+            w.afterInput()
+            let start = app.nowMs, rest = await w.settle()
+            return (rest, app.nowMs - start)
+        }
+        let answered = await scrollsAndPresses(true), nothing = await scrollsAndPresses(false)
+        XCTAssertEqual(answered.rest.end, .still)
+        XCTAssertLessThan(answered.ms, 300)
+        XCTAssertEqual(nothing.rest.end, .nothingChanged, "scrolling alone is no answer")
+        XCTAssertGreaterThanOrEqual(nothing.ms, RestWatch.noChangeMs)
+    }
+
     func testWhatOnlyTheEyeCanSeeCountsOnceItIsAtRest() async {
         let w = app.watch()
         press(w)

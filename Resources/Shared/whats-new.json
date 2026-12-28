@@ -4,6 +4,7 @@
   "important": "",
   "mac": [
     "Dates and times in forms go in part by part, and Benson checks them",
+    "No needless wait after Benson scrolls to a button",
     "The AI model from the setup stays after a restart"
   ],
   "windows": [

@@ -97,6 +97,8 @@ final class ScreenWatch {
     private var doubted: (words: String, title: String)?
     private var isUsable = false
     private var nowAt = 0, beforeAt = 0, changedAt = Int.min / 2, inputAt = Int.min / 2
+    /// Benson has scrolled to a control since the model was shown the list, so other controls show now.
+    private var hasScrolled = false
     private var expected = StepExpectation.nothing
     private(set) var mayHaveOpened = false
     /// A step was meant for something that the step before it did not bring, such as a question that the app did not ask.
@@ -155,6 +157,7 @@ final class ScreenWatch {
         (document, shownAt) = (shown.document, Date(timeIntervalSinceNow: Double(-ageMs) / 1000))
         nowAt = source.nowMs - ageMs
         (before, beforeAt, answer) = (digest, nowAt, StepAnswer(before: digest, pressed: nil))
+        hasScrolled = false
         self.limit = limit
         isUsable = true
         expected = .nothing
@@ -557,7 +560,7 @@ final class ScreenWatch {
         default: !mayHaveOpened ? RestWatch.quietNoChangeMs : isEnd ? RestWatch.lastAnswerMs : RestWatch.noChangeMs
         }
         var watch = RestWatch(
-            seen: seenDigest, before: before, answer: answer, moving: moving, earlier: windows, byPress: byPress, scrolled: source.scrolledAt > beforeAt,
+            seen: hasScrolled ? before : seenDigest, before: before, answer: answer, moving: moving, earlier: windows, byPress: byPress, scrolled: source.scrolledAt > beforeAt,
             noChangeMs: noChange, loadingMs: expected == .page ? Self.pageMs : RestWatch.loadingMs, trustsPicture: !isEnd || !mayHaveOpened || pressed == nil && Self.isThin(changed?.now), waitsForFile: saves
         )
         var first: ScreenDigest?, looks = 0
@@ -807,7 +810,13 @@ final class ScreenWatch {
     /// Asks again and again until `ready` gives the control that the model saw, for a step by number or by point: it may be
     /// drawn anew or greyed out for a moment (rule 1.2). The last refusal when it does not come.
     func waitUntilReady(_ ready: () async -> ReadyControl) async -> ReadyControl {
-        await retry(ready) { if case .refused = $0 { true } else { false } }
+        let found = await retry(ready) { if case .refused = $0 { true } else { false } }
+        // A page can answer a press at once. Only a look from before the press, with everything in its new place, shows that.
+        if case .ready = found, source.scrolledAt > nowAt {
+            await look(usable: false)
+            hasScrolled = true
+        }
+        return found
     }
 
     func retry<T>(_ attempt: () async -> T, while isRefused: (T) -> Bool) async -> T {
