@@ -784,6 +784,9 @@ public final class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(providerChoice.rawValue, forKey: "jarvis.providerChoice")
             if providerChoice.listed == .openAI { UserDefaults.standard.set(providerChoice == .chatGPT, forKey: Self.openAIUsesPlanKey) }
+            // The model goes with the choice. Without this, the next start took somebody new for somebody who had always
+            // worked with Haiku, and changed their model.
+            if providerChoice == .openRouter { UserDefaults.standard.set(openRouterModelID, forKey: "jarvis.openRouter.modelID") }
         }
     }
     private static let openAIUsesPlanKey = "jarvis.openAI.usesPlan"

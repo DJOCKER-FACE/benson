@@ -1242,7 +1242,8 @@ public final class InputInjector: @unchecked Sendable {
         readsKeys ? line.map { Array(String($0).utf16) } : utf16SafeChunks(line, maxUnits: line.unicodeScalars.contains { !$0.isASCII } ? min(most, 6) : most)
     }
 
-    public func typeText(_ text: String, isMessagingContext: Bool = false) {
+    /// `keyByKey`: what has the keyboard is known to read every key by itself.
+    public func typeText(_ text: String, isMessagingContext: Bool = false, keyByKey: Bool = false) {
         guard !text.isEmpty else { return }
 
         // Fast pasteboard-preserving Cmd+V path for long or several lines of safe text when Secure Input is inactive
@@ -1290,7 +1291,7 @@ public final class InputInjector: @unchecked Sendable {
         let chunkCap = isConservativeApp ? 8 : 16
         let postDownUs: useconds_t = isConservativeApp ? 3_500 : 2_000
         let interChunkUs: useconds_t = isConservativeApp ? 5_000 : 3_000
-        let readsKeys = AccessibilityEngine.shared.keyboardReadsSingleKeys()
+        let readsKeys = keyByKey || AccessibilityEngine.shared.keyboardReadsSingleKeys()
 
         for (lineIdx, lineSub) in lines.enumerated() {
             if !lineSub.isEmpty {

@@ -9179,6 +9179,26 @@ public final class JarvisOrchestrator {
             return SingleExecResult(JarvisOrchestrator.typedDetail(charCount: text.count, focusName: cell.map { "cell \($0.title)" } ?? "the sheet"), control: cell ?? run.last?.control)
         }
 
+        /// Types a date or a time where the keyboard is, when that is a field made for one. nil when it is not.
+        private func typeIntoDate(_ text: String, _ step: ActionStep, in run: StepRun) async -> SingleExecResult? {
+            guard step.id == nil, (step.target ?? step.label ?? "").allSatisfy(\.isWhitespace), WrittenDate(text, order: DateField.order()) != nil,
+                  await Task.detached(priority: .high, operation: { AccessibilityEngine.shared.dateFieldWithKeyboard() != nil }).value else { return nil }
+            if let why = await keysRefusal(forEnter: false) { return SingleExecResult(why, failed: true) }
+            brain.beginStep(step)
+            if InputInjector.shared.isSecureInputActive() {
+                hitSecureInput = true
+                return SingleExecResult("macOS Secure Input (password field) is active, so nothing was typed.", failed: true)
+            }
+            let token = InputInjector.shared.beginAgentActing()
+            defer { InputInjector.shared.endAgentActing(token: token) }
+            ActionJournal.shared.record(.typedText(charCount: text.count, bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier))
+            run.watch.beforeTyping()
+            flow.wasTyped(nil)
+            guard let date = await Task.detached(priority: .high, operation: { AccessibilityEngine.shared.typeDate(text) }).value else { return nil }
+            if date.ok { brain.noteTypedText(text) }
+            return SingleExecResult(date.detail, failed: !date.ok, control: run.last?.control)
+        }
+
         /// Types into the field that the step names, or where the keyboard is (rules 1.4, 2.5 and 2.12).
         private func type(_ step: ActionStep, in run: StepRun, mayAsk: Bool) async -> SingleExecResult {
             guard let text = step.text else { return SingleExecResult("missing text", failed: true) }
@@ -9187,6 +9207,7 @@ public final class JarvisOrchestrator {
             }
             func failed(_ why: String) -> SingleExecResult { SingleExecResult(why, failed: true) }
             if let done = await typeIntoSheet(text, step, in: run, mayAsk: mayAsk) { return done }
+            if let done = await typeIntoDate(text, step, in: run) { return done }
             let usedBefore = AccessibilityEngine.shared.usedInThisReply()
             let watch = run.watch, privacyOn = privacyOn, excluded = excludedApps
             let name = (step.target ?? step.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines), isNamed = step.id != nil || !name.isEmpty
@@ -10664,6 +10685,10 @@ public final class JarvisOrchestrator {
                     charCount: txt.count,
                     bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier
                 ))
+                if let date = await Task.detached(priority: .high, operation: { AccessibilityEngine.shared.typeDate(txt) }).value {
+                    if date.ok { noteTypedText(txt) }
+                    return SingleExecResult(date.detail, failed: !date.ok)
+                }
                 let line = txt.trimmingCharacters(in: .newlines)
                 // A single line with Return behind it: Return comes after the address bar holds only that line.
                 let returns = line != txt && !line.contains(where: \.isNewline) && txt.hasPrefix(line)

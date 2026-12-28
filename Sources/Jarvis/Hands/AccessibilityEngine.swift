@@ -645,6 +645,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXSliderRole as String,
         "AXDisclosureTriangle",
         "AXIncrementor",
+        DateField.role,
         "AXLink",
         "AXTab",
         "AXSearchField",
@@ -664,7 +665,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXSliderRole as String,
         kAXPopUpButtonRole as String,
         "AXTab",
-        "AXIncrementor"
+        "AXIncrementor",
+        DateField.role
     ]
 
     private static let toggleValueRoles: Set<String> = [
@@ -719,7 +721,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXImageRole as String,
         kAXCheckBoxRole as String,
         "AXSwitch",
-        kAXRadioButtonRole as String
+        kAXRadioButtonRole as String,
+        // Its small boxes mean nothing one by one.
+        DateField.role
     ]
 
     private static let scrollableContainerRoles: Set<String> = [
@@ -2992,8 +2996,19 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return chooseOption(in: el, what: what, app: app)
         }
 
-        let preferClickAndType = shouldPreferClickAndType(for: el, inWebArea: inWebArea)
         let what = TargetResolver.describe(role: snap?.role ?? "", title: snap?.title ?? "", redactSecrets: privacyShieldEnabled)
+        if stringAttr(el, kAXRoleAttribute) == DateField.role {
+            // Its boxes take keys, and keys go to the app in front.
+            if backgroundOnly, NSWorkspace.shared.frontmostApplication?.processIdentifier != app { return (false, snap?.center, "\(what) can only be filled in when its app is in front.") }
+            if InputInjector.shared.isSecureInputActive() { return (false, snap?.center, "Paused: macOS Secure Input active") }
+            switch makeReady(id: id, privacyShieldEnabled: privacyShieldEnabled, excludedAppNames: excludedAppNames) {
+            case .refused(let why): return (false, snap?.center, why)
+            case .ready(let node):
+                let written = writeDate(value, in: el, what: what)
+                return (written.ok, node.center, written.detail)
+            }
+        }
+        let preferClickAndType = shouldPreferClickAndType(for: el, inWebArea: inWebArea)
         let needsEnter = EnteredValue.isNeeded(role: snap?.role ?? "", inWebPage: inWebArea) && isInToolbar(el)
         /// Makes the app take what was just written, and tells what the field says then.
         func enter() -> SetResult {
@@ -3288,6 +3303,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func formattedValueAttr(_ el: AXUIElement, role: String) -> String? {
+        if role == DateField.role { return dateHeld(in: el)?.text }
         var val: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXValueAttribute as CFString, &val) == .success, let val else {
             return nil

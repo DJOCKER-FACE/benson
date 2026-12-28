@@ -578,6 +578,7 @@ public enum JarvisMCPServer {
                 return textContent("Blocked by Benson SafetyGate: \(risk.reason)", isError: true)
             }
             _ = InputInjector.shared.takeHeldBackKeys()
+            if let date = AccessibilityEngine.shared.typeDate(text) { return textContent(date.detail, isError: !date.ok) }
             InputInjector.shared.typeText(text)
             if InputInjector.shared.takeHeldBackKeys() { return textContent(SystemQuestion.keysHeldBackDetail, isError: true) }
             return textContent("Typed \(text.count) chars")
