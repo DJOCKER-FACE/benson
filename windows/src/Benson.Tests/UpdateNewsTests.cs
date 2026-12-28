@@ -31,6 +31,7 @@ public sealed class UpdateNewsTests
                     return Task.FromResult(Newest);
                 },
                 CanUpdate = () => CanUpdate,
+                InstallsWhenIdle = () => InstallsWhenIdle,
                 Update = () =>
                 {
                     Did.Add("update");
@@ -52,6 +53,7 @@ public sealed class UpdateNewsTests
         public bool IsPointerOnCard { get; set; }
         public bool CanUpdate { get; set; } = true;
         public bool Starts { get; set; } = true;
+        public bool InstallsWhenIdle { get; set; } = true;
         public UpdateNotes? Newest { get; set; }
         public List<string> Shown { get; } = [];
         public List<string> Did { get; } = [];
@@ -224,6 +226,76 @@ public sealed class UpdateNewsTests
         one.IsRight = true;
         one.Run(60);
         Assert.That(one.Shown, Is.Empty, "they turned automatic updates on before it showed");
+    }
+
+    /// <summary>On Wayland Benson never restarts by itself, so whoever never quits it has to hear that an update waits.</summary>
+    [Test]
+    public async Task OneThatWaitsForARestartIsSaidOnceADay()
+    {
+        var one = new Stage { InstallsWhenIdle = false, Newest = new("1.2.2", lines: ["A"]) };
+        async Task Hours(int hours)
+        {
+            for (int hour = 0; hour < hours; hour++)
+            {
+                await one.News.IsReadyAsync("1.2.2");
+                one.Run(60);
+                one.Time += TimeSpan.FromMinutes(59);
+            }
+        }
+        await one.News.IsReadyAsync("1.2.2");
+        one.Run(10);
+        Assert.That(one.News.Card, Is.EqualTo(new UpdateCard(UpdateCardKind.IsReady, one.Newest!)));
+        Assert.That((one.News.Card!.Title, one.News.Card.Yes, one.News.Card.No, one.News.Card.Lines.Single()), Is.EqualTo(("Benson 1.2.2 is ready", "Restart to update", "Later", "A")));
+        one.Run(40);
+        Assert.That(one.News.Card, Is.Null, "it goes by itself");
+        await Hours(20);
+        Assert.That(one.Shown, Has.Count.EqualTo(2), "not every hour");
+        await Hours(6);
+        Assert.That(one.Shown, Is.EqualTo(new[] { "Benson 1.2.2 is ready", "-", "Benson 1.2.2 is ready", "-" }), "the next day, because it still waits");
+
+        one.Time += TimeSpan.FromDays(1);
+        await one.News.IsReadyAsync("1.2.2");
+        one.Run(10);
+        one.News.Answer(yes: false);
+        Assert.That(one.Did, Is.Empty);
+        await Hours(20);
+        Assert.That(one.News.Card, Is.Null, "later means later");
+        one.Newest = null;
+        await one.News.IsReadyAsync("1.2.3");
+        one.Run(10);
+        Assert.That(one.News.Card?.Title, Is.EqualTo("Benson 1.2.3 is ready"), "a newer one is said at once, also when its lines can't be read");
+        one.News.Answer(yes: true);
+        Assert.That(one.Did, Is.EqualTo(new[] { "update" }));
+
+        var after = new Stage(one.Memory);
+        Assert.That(after.News.HasStarted("1.2.3", isUpdate: true), Is.False, "they have seen what is new");
+    }
+
+    [Test]
+    public async Task WhatNoLongerWaitsForARestartIsNotSaid()
+    {
+        var one = new Stage { InstallsWhenIdle = false, IsRight = false, Newest = new("1.2.2", lines: ["A"]) };
+        await one.News.IsReadyAsync("1.2.2");
+        one.News.IsNotAutomaticNow();
+        one.IsRight = true;
+        one.Run(60);
+        Assert.That(one.Shown, Is.Empty, "they turned automatic updates off before it showed, which throws it away");
+        await one.News.IsReadyAsync("1.2.2");
+        one.Run(10);
+        one.News.IsNotAutomaticNow();
+        Assert.That(one.News.Card, Is.Null);
+
+        var important = new Stage { InstallsWhenIdle = false, Newest = new("1.2.2", "It fixes a bug that could delete files.", ["A"]) };
+        await important.News.IsReadyAsync("1.2.2");
+        important.Run(300);
+        Assert.That(important.Shown, Is.EqualTo(new[] { "Important update" }), "that one stays until it is answered, as everywhere");
+
+        var updated = new Stage { InstallsWhenIdle = false, IsRight = false, Newest = new("1.2.2") };
+        updated.News.HasStarted("1.2.1", isUpdate: true);
+        await updated.News.IsReadyAsync("1.2.2");
+        updated.IsRight = true;
+        updated.Run(10);
+        Assert.That(updated.Shown, Is.EqualTo(new[] { "Benson 1.2.1 is here" }), "one after the other");
     }
 
     [Test]

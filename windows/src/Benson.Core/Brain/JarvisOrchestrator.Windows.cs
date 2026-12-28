@@ -115,10 +115,11 @@ public sealed partial class JarvisOrchestrator
     private Task _windowTurn = Task.CompletedTask;
 
     /// <summary>Puts the window in front, or that of the app or title in <paramref name="target"/>, in its place. The app is opened if needed.</summary>
-    private async Task<WindowMove> ArrangeWindowAsync(WindowTileLayout layout, string? target, CancellationToken ct)
+    /// <param name="isAgain">It was put there before the first step, and now it has to be in front as well.</param>
+    private async Task<WindowMove> ArrangeWindowAsync(WindowTileLayout layout, string? target, CancellationToken ct, bool isAgain = false)
     {
         lock (_lock) _windowsArrangedBy = _activeTaskId;
-        var move = BeginMove(layout, target);
+        var move = BeginMove(layout, target, isAgain);
         await using var stop = ct.Register(move.Stop);
         var result = await move.Result.ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -130,14 +131,14 @@ public sealed partial class JarvisOrchestrator
     /// front one after the other, in the order they were named. The same move asked for again while it goes on, or right
     /// after it, is that move.
     /// </summary>
-    private MovingWindow BeginMove(WindowTileLayout layout, string? target)
+    private MovingWindow BeginMove(WindowTileLayout layout, string? target, bool isAgain = false)
     {
         string key = target is null ? string.Empty : NameMatcher.Joined(target);
         long began = Stopwatch.GetTimestamp();
         lock (_movesLock)
         {
             var before = key.Length > 0 ? _windowMoves.GetValueOrDefault(key) : null;
-            if (before is not null && before.Layout == layout && (before.EndedAt is not { } ended || Stopwatch.GetElapsedTime(ended).TotalSeconds < 1)) return before.Move;
+            if (!isAgain && before is not null && before.Layout == layout && (before.EndedAt is not { } ended || Stopwatch.GetElapsedTime(ended).TotalSeconds < 1)) return before.Move;
             _vision.InvalidateBuffer();
             // The newest place counts: a move from before that is still on its way must not end after this one.
             before?.Move.Stop();
@@ -181,6 +182,48 @@ public sealed partial class JarvisOrchestrator
             _windowMoves[key] = new(layout, moving);
             return moving;
         }
+    }
+
+    // ---------------- in the order in which they were said ----------------
+
+    private static string NameOfApp(string? target) => NameMatcher.Joined(BrowserUrlHelpers.CanonicalAppName(target ?? string.Empty));
+
+    /// <summary>
+    /// Before the first step of an answer that needs nothing from the screen: puts the windows in their place that the user
+    /// named before anything else, and waits until their apps have been in front. So the one named last ends up there.
+    /// </summary>
+    private async Task BeginWindowsSaidFirstAsync(StepRun run, ActionStep step, CancellationToken ct)
+    {
+        if (NeedsTheScreen(step)) return;
+        lock (_lock) if (_taskExecutedAnyAction) return;
+        string? app = step.Op is "open_app" or "arrange_window" && !string.IsNullOrWhiteSpace(step.Target) ? BrowserUrlHelpers.CanonicalAppName(step.Target) : null;
+        var places = Arranger.BeginWhatWasSaidFirst(app, place =>
+        {
+            var move = BeginMove(place.Layout, place.App);
+            run.SaidFirst[NameOfApp(place.App)] = (place.Layout, move);
+            return move;
+        });
+        if (places.Count == 0) return;
+        _state.AppendLog($"Said first, so it goes first: {string.Join(", ", places.Select(static p => p.App))}");
+        Task turn;
+        lock (_movesLock) turn = _windowTurn;
+        await turn.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The move that did this step before the first one, if there was one.</summary>
+    private static MovingWindow? WentFirst(StepRun run, ActionStep step) =>
+        step.Op == "arrange_window" && !string.IsNullOrWhiteSpace(step.Target) && WindowArranger.LayoutOf(step.Layout) is { } layout && layout != WindowTileLayout.Maximize &&
+        run.SaidFirst.TryGetValue(NameOfApp(step.Target), out var first) && first.Layout == layout ? first.Move : null;
+
+    /// <summary>What the model has to know about them, when it did not ask for them itself.</summary>
+    private async Task<List<string>> NotesOnWindowsSaidFirstAsync(StepRun run)
+    {
+        var notes = new List<string>();
+        foreach (var (_, move) in run.SaidFirst.Values)
+            if (await move.Result.ConfigureAwait(false) is { Worked: true } moved)
+                notes.Add($"ALREADY DONE before your first step, because the user said it first: {RedactIfEnabled(moved.Detail)}");
+        run.SaidFirst.Clear();
+        return notes;
     }
 
     private async Task<WindowToMove> WindowToMoveAsync(string? target, CancellationToken ct)

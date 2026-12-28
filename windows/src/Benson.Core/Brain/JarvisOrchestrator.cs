@@ -3505,7 +3505,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
             // The rest was for a question or window that never came. Without this the model goes on looking for it.
             if (plan.Done && !finished && steps.Failed && watch.WaitedForNothing)
                 results.Add("NOT DONE YET: the steps before that one worked. If the request is complete without it, reply more_steps:false with no actions.");
-            previousResults = results;
+            previousResults = [.. await NotesOnWindowsSaidFirstAsync(steps).ConfigureAwait(false), .. results];
             hadTrouble = lastClickMissed || (plan.Done && !finished && !steps.AwaitedCommand) || (steps.Failed && !MovedPage.WasSkipped(steps.Results));
             if (steps.MayGoOn && !finished) leftOver = (steps, llmResult, outline);
             if (plan.Done) Trace?.Invoke(finished ? "done" : "not done", finished ? string.Empty : results.LastOrDefault() ?? string.Empty);
@@ -3891,7 +3891,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
                 if (WindowArranger.LayoutOf(step.Layout ?? (isSide ? named : "maximize")) is not { } layout)
                     return new(false, $"Unsupported window layout \"{step.Layout}\". Use left, right, top, bottom, a corner such as top_left, or maximize.");
                 run.FillNewWindow = false;
-                var placed = await ArrangeWindowAsync(layout, isSide ? null : named, ct).ConfigureAwait(false);
+                bool wentFirst = run.SaidFirst.TryRemove(NameOfApp(isSide ? null : named), out _);
+                var placed = await ArrangeWindowAsync(layout, isSide ? null : named, ct, isAgain: wentFirst).ConfigureAwait(false);
                 return new(placed.Worked, RedactIfEnabled(placed.Detail));
             }
             case "open_url":

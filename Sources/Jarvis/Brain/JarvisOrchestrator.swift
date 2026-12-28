@@ -594,6 +594,8 @@ public final class JarvisOrchestrator {
     private var windowTurn: Task<Void, Never>?
     /// For the model: what was moved while the user was still talking.
     private var windowsNote: String?
+    /// Windows that began to move before the first step of the answer in use (`beginWindowsSaidFirst`), and that no step has asked for yet.
+    private var windowsSaidFirst: [String: (layout: WindowArranger.Layout, task: Task<WindowMove, Never>)] = [:]
     /// What was heard around the words of this command.
     private var heardSounds: [String] = []
     /// What Benson itself says after `save_skill`, in place of the model's words.
@@ -3863,10 +3865,12 @@ public final class JarvisOrchestrator {
         /// The parts that take the steps of one reply.
         func stepTaker(for answer: IncomingAnswer, frame: CapturedFrame?, desktop: DesktopContextSnapshot, coordinateSpace: ModelCoordinateSpace) -> StepTaker {
             let run = StepRun(watch: watch)
+            windowsSaidFirst = [:]
             let hands = LiveHands(brain: self, taskID: taskID, frame: frame, front: (desktop.appName, desktop.bundleID), coordinateSpace: coordinateSpace)
             let taker = StepTaker(run: run, hands: hands) { step in
-                guard await answer.begin(with: step) else { return false }
-                return goOnAfterAll()
+                guard await answer.begin(with: step), goOnAfterAll() else { return false }
+                await self.beginWindowsSaidFirst(before: step)
+                return true
             }
             hands.isSearchTainted = { [weak taker] in taker?.isSearchTainted ?? false }
             activeStreamRunner = taker
@@ -5742,7 +5746,7 @@ public final class JarvisOrchestrator {
                     combinedResults.append(drawingResult)
                     state.appendLog("Drawing: \(drawingResult.dropFirst("OK annotate: ".count)), \(state.drawings.count) on screen")
                 }
-                lastStepResults = combinedResults
+                lastStepResults = await notesOnWindowsSaidFirst(after: run.story) + combinedResults
                 if let failed = combinedResults.first(where: { $0.hasPrefix("ERR ") }) {
                     state.appendLog("Step failed: \(SkillText.short(failed.components(separatedBy: "\n")[0], 160))")
                 }
@@ -6767,7 +6771,9 @@ public final class JarvisOrchestrator {
     /// other, in the order they were named. The same move asked for again while it goes on, or right after it, is that move.
     func beginMove(_ layout: WindowArranger.Layout, target: String?, leavesFullScreen: Bool = false) -> Task<WindowMove, Never> {
         let key = target.map(NameMatcher.joined) ?? ""
-        if !key.isEmpty, let last = windowMoves[key], last.layout == layout, last.ended.map({ Date().timeIntervalSince($0) < 1 }) ?? true { return last.task }
+        // One that began before the first step is asked for again only when it has to be in front.
+        let wasSaidFirst = windowsSaidFirst.removeValue(forKey: key) != nil
+        if !key.isEmpty, !wasSaidFirst, let last = windowMoves[key], last.layout == layout, last.ended.map({ Date().timeIntervalSince($0) < 1 }) ?? true { return last.task }
         let clock = ContinuousClock(), start = clock.now
         cancelWarmPerception()
         ScreenVisionEngine.shared.invalidateBufferedFrame()
@@ -6918,6 +6924,36 @@ public final class JarvisOrchestrator {
         guard let front = NSWorkspace.shared.frontmostApplication, Self.browserAppNames.contains((front.localizedName ?? "").lowercased()) else { return false }
         let title = (await Self.focusedWindowHintOffMain(for: front.processIdentifier)?.title ?? "").lowercased()
         return ["youtube", "twitch", "netflix", "vimeo", "prime video", "disney"].contains { title.contains($0) }
+    }
+
+    /// Before the first step of an answer that needs nothing from the screen: puts the windows in their place that the user
+    /// named before anything else, and waits until their apps have been in front. So the one named last ends up there.
+    private func beginWindowsSaidFirst(before step: ActionStep) async {
+        guard !activeTaskActed, !IncomingAnswer.needsTheScreen(step) else { return }
+        let app = step.op == "open_app" || step.op == "arrange_window" ? step.target.map(Self.canonicalAppName) : nil
+        var begun: [String: (layout: WindowArranger.Layout, task: Task<WindowMove, Never>)] = [:]
+        let places = EarlyArranger.shared.beginWhatWasSaidFirst(before: app) { place in
+            let move = beginMove(place.layout, target: place.app)
+            begun[NameMatcher.joined(place.app)] = (place.layout, move)
+            return move
+        }
+        guard !places.isEmpty else { return }
+        windowsSaidFirst = begun
+        AppState.shared.appendLog("Said first, so it goes first: \(places.map(\.app).joined(separator: ", "))")
+        await windowTurn?.value
+    }
+
+    /// What the model has to know about them, when it did not ask for them itself.
+    private func notesOnWindowsSaidFirst(after story: [StepOutcome]) async -> [String] {
+        let told = Set(story.filter { $0.detail == StepExpectation.doneFirstDetail }.compactMap { $0.step.target.map { NameMatcher.joined(Self.canonicalAppName($0)) } })
+        var notes: [String] = []
+        for (app, move) in windowsSaidFirst where !told.contains(app) {
+            let result = await move.task.value
+            let detail = AppState.shared.enablePrivacyShield ? PrivacyRedactor.redactText(result.detail) : result.detail
+            if result.worked { notes.append("ALREADY DONE before your first step, because the user said it first: \(detail)") }
+        }
+        windowsSaidFirst = [:]
+        return notes
     }
 
     /// Finishes what the user's words have moved already. True when that was all they asked for.
@@ -8687,8 +8723,19 @@ public final class JarvisOrchestrator {
         var isInterrupted: Bool { brain.isPausedByUser || !brain.steeringQueue.isEmpty }
         func waitWhileUserSpeaks() async { await brain.waitWhileVoiceHold(taskID: taskID) }
 
+        func wasDoneFirst(_ step: ActionStep) async -> Bool {
+            guard let first = saidFirst(step), await first.task.value.worked else { return false }
+            return true
+        }
+
+        private func saidFirst(_ step: ActionStep) -> (layout: WindowArranger.Layout, task: Task<WindowMove, Never>)? {
+            guard let target = step.target, let layout = step.layout.flatMap({ WindowArranger.Layout($0) }), !layout.isWholeScreen,
+                  let first = brain.windowsSaidFirst[NameMatcher.joined(JarvisOrchestrator.canonicalAppName(target))], first.layout == layout else { return nil }
+            return first
+        }
+
         func getAhead(of step: ActionStep) {
-            guard step.op == "arrange_window", let target = step.target, !WindowArranger.Layout.isOnlyAPlace(target), !DesktopCommand.isDesktopTarget(target),
+            guard step.op == "arrange_window", saidFirst(step) == nil, let target = step.target, !WindowArranger.Layout.isOnlyAPlace(target), !DesktopCommand.isDesktopTarget(target),
                   let layout = step.layout.flatMap({ WindowArranger.Layout($0) }), isCurrent, !isInterrupted, !brain.isVoiceHoldActive else { return }
             let front = NSWorkspace.shared.frontmostApplication
             // Only what would be done without a question.

@@ -11,6 +11,8 @@ public enum UpdateCardKind
     IsHere,
     /// <summary>This version is out, and nothing happens before the user says so.</summary>
     IsOut,
+    /// <summary>It is downloaded, and Benson does not restart for it by itself here (<see cref="AutoUpdaterOptions.InstallsWhenIdle"/>).</summary>
+    IsReady,
     /// <summary>They said so.</summary>
     Updating,
     /// <summary>It did not work, or this copy can't replace itself. The download page is what is left.</summary>
@@ -30,6 +32,7 @@ public sealed record UpdateCard(UpdateCardKind Kind, UpdateNotes Notes, bool Can
     {
         UpdateCardKind.IsHere => $"Benson {Notes.ShortVersion} is here",
         UpdateCardKind.IsOut => IsImportant ? "Important update" : $"Benson {Notes.ShortVersion} is out",
+        UpdateCardKind.IsReady => $"Benson {Notes.ShortVersion} is ready",
         UpdateCardKind.Updating => $"Getting Benson {Notes.ShortVersion}\u2026",
         UpdateCardKind.ByHand => $"Benson {Notes.ShortVersion} could not be installed",
         _ => "Update refused"
@@ -39,18 +42,20 @@ public sealed record UpdateCard(UpdateCardKind Kind, UpdateNotes Notes, bool Can
     {
         UpdateCardKind.IsHere => string.Empty,
         UpdateCardKind.IsOut => Notes.Important ?? string.Empty,
+        UpdateCardKind.IsReady => "It installs when Benson restarts. Your desktop may then ask again whether Benson can see your screen.",
         UpdateCardKind.Updating => "It restarts by itself once everything is there.",
         UpdateCardKind.ByHand => "You can get it from the download page.",
         _ => "It did not pass its signature check, so nothing was installed."
     };
 
     /// <summary>The lines about what is new. An important update only says what it is about.</summary>
-    public IReadOnlyList<string> Lines => Kind == UpdateCardKind.IsHere || Kind == UpdateCardKind.IsOut && !IsImportant ? Notes.Lines : [];
+    public IReadOnlyList<string> Lines => Kind is UpdateCardKind.IsHere or UpdateCardKind.IsReady || Kind == UpdateCardKind.IsOut && !IsImportant ? Notes.Lines : [];
 
     public string? Yes => Kind switch
     {
         UpdateCardKind.IsHere => "Got it",
         UpdateCardKind.IsOut => CanUpdate ? "Update now" : "Open the page",
+        UpdateCardKind.IsReady => UpdateText.Restart,
         UpdateCardKind.Updating => null,
         UpdateCardKind.ByHand => "Open the page",
         _ => "OK"
@@ -59,12 +64,12 @@ public sealed record UpdateCard(UpdateCardKind Kind, UpdateNotes Notes, bool Can
     public string? No => Kind switch
     {
         UpdateCardKind.IsHere => "Write to us",
-        UpdateCardKind.IsOut or UpdateCardKind.ByHand => "Later",
+        UpdateCardKind.IsOut or UpdateCardKind.IsReady or UpdateCardKind.ByHand => "Later",
         _ => null
     };
 
     /// <summary>Leads to the release on GitHub. Null where there is nothing to read about.</summary>
-    public string? Link => Kind is UpdateCardKind.IsHere or UpdateCardKind.IsOut ? $"Everything new in {Notes.ShortVersion}" : null;
+    public string? Link => Kind is UpdateCardKind.IsHere or UpdateCardKind.IsOut or UpdateCardKind.IsReady ? $"Everything new in {Notes.ShortVersion}" : null;
 }
 
 public static class UpdateCardRules
@@ -75,7 +80,7 @@ public static class UpdateCardRules
     public const int GlanceSeconds = 6;
     /// <summary>Somebody has touched the computer this recently, so somebody is there to see it.</summary>
     public const double PresentSeconds = 45;
-    /// <summary>An important update that was put off is brought up again after this long.</summary>
+    /// <summary>An important update that was put off, or one that waits for a restart, is brought up again after this long.</summary>
     public static readonly TimeSpan Later = TimeSpan.FromDays(1);
 
     /// <summary>
@@ -96,8 +101,14 @@ public static class UpdateCardRules
     public static bool ShowsWhatIsOut(UpdateNotes notes, string? shown, DateTimeOffset? putOffAt, DateTimeOffset now)
     {
         if (string.IsNullOrEmpty(shown) || UpdateChecker.IsNewerVersion(notes.Version, shown)) return true;
-        return notes.Important is not null && (putOffAt is not { } at || now - at >= Later || now < at);
+        return notes.Important is not null && IsLater(putOffAt, now);
     }
+
+    /// <summary>Whether to say that this version waits for a restart: once a day, because someone who never quits Benson would never get it.</summary>
+    public static bool ShowsWhatIsReady(string version, string? shown, DateTimeOffset? putOffAt, DateTimeOffset now) =>
+        string.IsNullOrEmpty(shown) || UpdateChecker.IsNewerVersion(version, shown) || IsLater(putOffAt, now);
+
+    private static bool IsLater(DateTimeOffset? putOffAt, DateTimeOffset now) => putOffAt is not { } at || now - at >= Later || now < at;
 
     /// <summary>
     /// Benson is not being used, nothing else of it is on the screen, and somebody is there who is not in the middle of a film

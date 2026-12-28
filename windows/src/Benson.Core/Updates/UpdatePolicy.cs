@@ -120,13 +120,15 @@ public static class UpdateText
 
     /// <summary>Asked once: in setup, or the first time someone who already did setup runs a version that has it.</summary>
     public const string Question = "Keep Benson up to date";
-    public const string QuestionDetail = "Updates are signed and install when you're not using it.";
+    public static string QuestionDetail(bool installsWhenIdle) => installsWhenIdle
+        ? "Updates are signed and install when you're not using it."
+        : "Updates are signed. Benson tells you when one is ready, and installs it when you quit or restart Benson.";
     /// <summary>The switch is on already. It counts only once they go on with it.</summary>
     public const string GoOn = "Continue";
 
     public static string SwitchDetail(bool installsWhenIdle) => installsWhenIdle
         ? "Downloads new releases from GitHub and installs them when you're not using Benson, or when you quit. Never while it is listening or working."
-        : "Downloads new releases from GitHub and installs them when you quit.";
+        : "Downloads new releases from GitHub, tells you when one is ready, and installs it when you quit or restart Benson.";
 
     /// <param name="automatic">What the switch says. "Update now" does its work whatever it says.</param>
     public static string Describe(UpdateStatus status, bool automatic, bool installsWhenIdle)
@@ -136,7 +138,7 @@ public static class UpdateText
         {
             UpdateState.Downloading => $"Downloading Benson {status.Version}\u2026 You can keep using Benson.",
             UpdateState.Ready when installsWhenIdle => $"Benson {status.Version} is ready to install. It also installs by itself when you're not using Benson, or when you quit.",
-            UpdateState.Ready => $"Benson {status.Version} is ready to install. It also installs when you quit.",
+            UpdateState.Ready => $"Benson {status.Version} is ready. It installs when you quit or restart Benson.",
             UpdateState.Installing => $"Restarting for Benson {status.Version}\u2026 It will be back in a few seconds.",
             UpdateState.Refused => "The last update did not pass its signature check, so Benson did not install it.",
             UpdateState.Manual => "This copy of Benson cannot update itself. New releases are shown here with a link.",

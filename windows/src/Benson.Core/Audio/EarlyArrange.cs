@@ -17,6 +17,9 @@ internal sealed record WindowPlan(IReadOnlyList<WindowPlace> Places, bool IsAll 
     private const int LongestSentence = 500;
     private static readonly char[] Edges = [.. " -*•.`\t\r"];
 
+    /// <summary>How many of the places were said before anything else in the command.</summary>
+    public int SaidFirst { get; init; } = Places.Count;
+
     /// <summary>The words of the Mac app.</summary>
     public static readonly string Instructions = """
         Someone is talking to the assistant on their computer. The assistant can put whole windows in their place at once and needs to know which, as far as they have said it.
@@ -42,20 +45,26 @@ internal sealed record WindowPlan(IReadOnlyList<WindowPlace> Places, bool IsAll 
     public static WindowPlan From(string answer, Func<string, string?> app)
     {
         bool isKnown = true;
+        int before = 0;
         var places = new List<WindowPlace>();
         foreach (string line in answer.Split('\n').Select(static l => l.Trim(Edges)).Where(static l => l.Length > 0))
         {
             var parts = line.Split(':', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parts.Length == 3 && parts[0].Equals("window", StringComparison.OrdinalIgnoreCase) && WindowArranger.IsOnlyAPlace(parts[1]) &&
                 WindowArranger.LayoutOf(parts[1]) is { } layout && app(parts[2].Replace(" (in front)", "", StringComparison.Ordinal)) is { } name)
+            {
                 places.Add(new(name, layout));
+                if (isKnown) before++;
+            }
             // Something else to do, the rest of the sentence, or a window that is not known.
             else if (!line.Equals("none", StringComparison.OrdinalIgnoreCase)) isKnown = false;
         }
         // Two windows of one app cannot be told apart by its name.
         int all = places.Count;
-        places = [.. places.Where(p => places.Count(o => o.App == p.App) == 1)];
-        return new(places, isKnown && places.Count == all && all > 0);
+        bool IsOne(WindowPlace place) => places.Count(o => o.App == place.App) == 1;
+        int first = places.Take(before).TakeWhile(IsOne).Count();
+        List<WindowPlace> known = [.. places.Where(IsOne)];
+        return new(known, isKnown && known.Count == all && all > 0) { SaidFirst = first };
     }
 
     /// <summary>
@@ -217,6 +226,29 @@ internal sealed class EarlyArranger
 
     /// <summary>The user goes on with the sentence that was just handed over. What it has said about windows is done now, not at its end.</summary>
     public void GoesOn() { lock (_lock) if (_handedOver is { } sentence && sentence.IsStillWanted()) MoveWhatIsKnownLocked(sentence); }
+
+    /// <summary>
+    /// The model writes its steps in an order of its own, and "the terminal on the right and X on the left" came out with X
+    /// first. What was said before everything else begins with <paramref name="move"/>, up to the app that the first step is
+    /// about anyway. <paramref name="move"/> is called under the lock, so it must return at once.
+    /// </summary>
+    public List<WindowPlace> BeginWhatWasSaidFirst(string? before, Func<WindowPlace, MovingWindow> move)
+    {
+        var begun = new List<WindowPlace>();
+        lock (_lock)
+        {
+            if (_handedOver is not { Answer.Plan: { } plan } said || !said.IsStillWanted()) return begun;
+            foreach (var place in plan.Places.Take(plan.SaidFirst))
+            {
+                if (!said.Sure.Contains(place) || (before is not null && NameMatcher.Joined(before) == NameMatcher.Joined(place.App))) break;
+                int last = said.Moves.FindLastIndex(m => m.Place.App == place.App);
+                if (last >= 0 && said.Moves[last].Place == place) continue;
+                said.Moves.Add((place, move(place)));
+                begun.Add(place);
+            }
+        }
+        return begun;
+    }
 
     private void MoveWhatIsKnownLocked(Sentence sentence)
     {

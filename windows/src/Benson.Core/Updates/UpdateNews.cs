@@ -6,7 +6,7 @@ namespace Benson.Core.Updates;
 
 /// <summary>What is kept about the cards over a restart.</summary>
 /// <param name="Shown">The last version there was a card about.</param>
-/// <param name="PutOffAt">When the user said "Later".</param>
+/// <param name="PutOffAt">When the user said "Later", or when the card about a restart went away.</param>
 /// <param name="Waiting">The version that has started and whose card nobody has seen yet.</param>
 public sealed record UpdateCardMemory(string? Shown = null, DateTimeOffset? PutOffAt = null, string? Waiting = null);
 
@@ -26,6 +26,8 @@ public sealed class UpdateNews(UpdateNews.Means means)
         public required Func<Task<UpdateNotes?>> Notes { get; init; }
         /// <summary>Whether this copy can replace itself.</summary>
         public required Func<bool> CanUpdate { get; init; }
+        /// <summary>Whether Benson restarts by itself for an update that is downloaded.</summary>
+        public Func<bool> InstallsWhenIdle { get; init; } = static () => true;
         /// <summary>Starts the update. False when that is not possible after all.</summary>
         public required Func<bool> Update { get; init; }
         public required Action OpenPage { get; init; }
@@ -69,6 +71,7 @@ public sealed class UpdateNews(UpdateNews.Means means)
             },
             Notes = updater.NotesAsync,
             CanUpdate = () => state.CanUpdateNow,
+            InstallsWhenIdle = () => updater.InstallsWhenIdle,
             Update = updater.UpdateNow,
             OpenPage = () => shell.Open(new Uri(UpdateChecker.ReleasesPageUrl)),
             Write = shell.Write,
@@ -156,10 +159,31 @@ public sealed class UpdateNews(UpdateNews.Means means)
         if (Card is { Kind: UpdateCardKind.IsOut, IsImportant: false }) Close();
     }
 
-    /// <summary>An update is downloaded and installs by itself in a quiet moment. Only an important one is worth a question.</summary>
+    /// <summary>They don't install by themselves any more, and what was waiting for a restart is thrown away.</summary>
+    public void IsNotAutomaticNow()
+    {
+        if (_waiting is { Kind: UpdateCardKind.IsReady }) _waiting = null;
+        if (Card is { Kind: UpdateCardKind.IsReady }) Card = null;
+    }
+
+    /// <summary>
+    /// An update is downloaded. Where it installs by itself in a quiet moment, only an important one is worth a question. Where
+    /// Benson has to be quit for it, the user has to hear of every one.
+    /// </summary>
     public async Task IsReadyAsync(string version)
     {
-        if (Card is null && await NotesOfAsync(version) is { Important: not null } notes) Offer(notes);
+        if (Card is not null) return;
+        var notes = await NotesOfAsync(version);
+        if (notes is { Important: not null }) Offer(notes);
+        else if (!means.InstallsWhenIdle()) OfferRestart(notes ?? new UpdateNotes(version));
+    }
+
+    private void OfferRestart(UpdateNotes notes)
+    {
+        var memory = means.Recall();
+        // What this version brought comes first. Of two that are ready, the newer one is what a restart installs.
+        if (Card is null && _waiting is null or { Kind: UpdateCardKind.IsReady } && UpdateCardRules.ShowsWhatIsReady(notes.Version, memory.Shown, memory.PutOffAt, means.Now()))
+            _waiting = new UpdateCard(UpdateCardKind.IsReady, notes);
     }
 
     private async Task<UpdateNotes?> NotesOfAsync(string version)
@@ -186,7 +210,7 @@ public sealed class UpdateNews(UpdateNews.Means means)
         {
             if (means.IsRightMoment()) Put(next);
         }
-        else if (Card is { IsImportant: false, Kind: UpdateCardKind.IsHere or UpdateCardKind.IsOut } && !means.IsPointerOnCard() && --_secondsLeft <= 0) Close();
+        else if (Card is { IsImportant: false, Kind: UpdateCardKind.IsHere or UpdateCardKind.IsOut or UpdateCardKind.IsReady } && !means.IsPointerOnCard() && --_secondsLeft <= 0) Close();
     }
 
     private void Put(UpdateCard next)
@@ -198,11 +222,12 @@ public sealed class UpdateNews(UpdateNews.Means means)
         means.Log($"Update card: {next.Title}");
     }
 
-    /// <summary>Takes the card away for good: this version is not brought up again.</summary>
+    /// <summary>Takes the card away for good: this version is not brought up again, unless it still waits for a restart the next day.</summary>
     private void Close()
     {
         if (Card is not { } was) return;
-        means.Remember(means.Recall() with { Shown = was.Notes.Version, Waiting = null });
+        var memory = means.Recall() with { Shown = was.Notes.Version, Waiting = null };
+        means.Remember(was.Kind == UpdateCardKind.IsReady ? memory with { PutOffAt = means.Now() } : memory);
         Card = null;
     }
 
@@ -232,6 +257,7 @@ public sealed class UpdateNews(UpdateNews.Means means)
             case UpdateCardKind.IsHere when !yes:
                 means.Write();
                 break;
+            case UpdateCardKind.IsReady when yes:
             case UpdateCardKind.IsOut when yes && was.CanUpdate:
                 StartUpdate(was.Notes);
                 break;

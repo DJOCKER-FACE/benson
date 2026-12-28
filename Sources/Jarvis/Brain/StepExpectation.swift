@@ -163,6 +163,8 @@ public enum StepExpectation: Sendable, Equatable {
 
     // MARK: Repeated presses
 
+    static let doneFirstDetail = "that window was put there before the first step, because the user said it first"
+
     static func isSame(_ a: ActionStep, _ b: ActionStep) -> Bool {
         a.op == b.op && a.id == b.id && a.target == b.target && a.label == b.label && a.role == b.role && a.near == b.near && a.x == b.x && a.y == b.y
     }

@@ -176,6 +176,7 @@ public sealed class StatusPillWindow : Wpf.Window, IDisposable
     private string _draftBeforeHistory = string.Empty;
     private IntPtr _previousHwnd;
     private volatile bool _isTypingMode;
+    private int _typingOpened;
     private bool _suppressDeactivate;
 
     // Visual & dodge state
@@ -378,9 +379,7 @@ public sealed class StatusPillWindow : Wpf.Window, IDisposable
                 if (!IsVisible) Show();
                 WpfHelpers.SetStealthExcludeFromCapture(this, exclude: true);
                 Topmost = true;
-                Activate();
-                _inputBox.Focus();
-                WpfInput.Keyboard.Focus(_inputBox);
+                TakeKeyboard();
                 return;
             }
 
@@ -418,9 +417,7 @@ public sealed class StatusPillWindow : Wpf.Window, IDisposable
                     Show();
                 WpfHelpers.SetStealthExcludeFromCapture(this, exclude: true);
                 Topmost = true;
-                Activate();
-                _inputBox.Focus();
-                WpfInput.Keyboard.Focus(_inputBox);
+                TakeKeyboard();
             }
             finally
             {
@@ -431,12 +428,45 @@ public sealed class StatusPillWindow : Wpf.Window, IDisposable
                     {
                         _inputBox.Focus();
                         WpfInput.Keyboard.Focus(_inputBox);
+                        KeepKeyboard();
                     }
                 }));
             }
 
             _onTypingShownCue?.Invoke();
         });
+    }
+
+    /// <summary>
+    /// The shortcut comes through the keyboard hook, which gives no right to come forward. Without that right the words, and
+    /// the Enter behind them, go to the app in front.
+    /// </summary>
+    private void TakeKeyboard()
+    {
+        Native.Win32.EarnTheForeground();
+        Activate();
+        _inputBox.Focus();
+        WpfInput.Keyboard.Focus(_inputBox);
+    }
+
+    /// <summary>Tries again when Windows refused. A field that still has no keyboard is closed: it would look ready and is not.</summary>
+    private async void KeepKeyboard()
+    {
+        int opened = ++_typingOpened;
+        var own = new WpfInterop.WindowInteropHelper(this).Handle;
+        for (int left = 4; !Native.Win32.IsInFront(own); left--)
+        {
+            if (left == 0)
+            {
+                ExitTypingMode(restoreFocus: false);
+                _appState.AppendLog("The field to type in did not get the keyboard, closed again");
+                _appState.ShowBarNote("Click here to type", 4);
+                return;
+            }
+            await Task.Delay(40);
+            if (_disposed || !_isTypingMode || opened != _typingOpened) return;
+            TakeKeyboard();
+        }
     }
 
     public void ExitTypingMode(bool restoreFocus)

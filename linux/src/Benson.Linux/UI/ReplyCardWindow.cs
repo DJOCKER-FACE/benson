@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Benson.Core.Models;
 using Benson.Core.State;
@@ -24,6 +25,7 @@ internal sealed class ReplyCardWindow : Window
     private readonly TextBlock _text;
     private readonly Button _action;
     private readonly Button _copy;
+    private readonly Button _close;
     private readonly ScrollViewer _scroll;
     private readonly ReadingScroll _reading = new();
     private readonly DispatcherTimer _readingTimer;
@@ -55,14 +57,14 @@ internal sealed class ReplyCardWindow : Window
             a?.Invoke();
         }, primary: true);
         _copy = UiKit.Button("Copy", () => copyToClipboard(_state.ReplyText ?? string.Empty));
-        var close = UiKit.Button("Close", () => _state.DismissReply());
+        _close = UiKit.Button("Close", () => _state.DismissReply());
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 6,
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 8, 0, 0),
-            Children = { _copy, _action, close }
+            Children = { _copy, _action, _close }
         };
         _scroll = new ScrollViewer { MaxHeight = 320, Content = _text, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto };
         _card = new Border
@@ -127,6 +129,13 @@ internal sealed class ReplyCardWindow : Window
         _card.Background = light ? UiKit.Hex("#F7FAFAFC") : UiKit.Hex("#F2121317");
         _card.BorderBrush = _state.IsReplyError ? UiKit.ErrorBorder : light ? UiKit.Hex("#22000000") : UiKit.Hairline;
         _text.Foreground = light ? UiKit.Hex("#FF15161A") : UiKit.White;
+        // The theme colours a button under the pointer, so it has to know which card it is on.
+        RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark;
+        foreach (var button in (Button[])[_copy, _close])
+        {
+            button.Foreground = _text.Foreground;
+            button.Background = UiKit.Hex(light ? "#14000000" : "#22FFFFFF");
+        }
         Write(ReplyMarkup.Parse(text.Trim() + (_state.IsReplyStreaming ? " \u2026" : string.Empty)));
         _action.IsVisible = !string.IsNullOrWhiteSpace(_state.ReplyActionLabel) && _state.ReplyAction is not null;
         if (_action.IsVisible) _action.Content = _state.ReplyActionLabel;

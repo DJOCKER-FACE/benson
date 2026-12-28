@@ -153,6 +153,9 @@ public sealed class AutoUpdater : IDisposable
     /// <summary>A check or a download is running.</summary>
     public bool IsChecking => _checking;
 
+    /// <summary>Benson restarts by itself for an update, once it is not in use.</summary>
+    public bool InstallsWhenIdle => _options.InstallsWhenIdle;
+
     /// <summary>"Update now" is at work.</summary>
     public bool IsUpdatingNow => _isAskedFor && !_isHeld;
 
@@ -321,6 +324,7 @@ public sealed class AutoUpdater : IDisposable
                 // The switch and the question are the same choice, so moving the switch answers it.
                 _state.UpdateQuestionAsked = true;
                 if (_state.UpdatesAutomatically) News?.IsAutomaticNow();
+                else News?.IsNotAutomaticNow();
                 // The user asked for this one, so it goes on. Only what comes after it is up to the switch.
                 if (_isAskedFor) break;
                 _state.AvailableUpdateTag = null;

@@ -12,7 +12,7 @@ namespace Benson.Linux.UI;
 /// </summary>
 internal sealed class UpdateQuestionWindow : Window
 {
-    public UpdateQuestionWindow(AppState state)
+    public UpdateQuestionWindow(AppState state, bool installsWhenIdle)
     {
         Title = "Benson Updates";
         Width = 400;
@@ -38,14 +38,14 @@ internal sealed class UpdateQuestionWindow : Window
             Children =
             {
                 UiKit.Text(UpdateText.Question, 15, UiKit.White, FontWeight.SemiBold, wrap: true),
-                Switch(isOn, on => isOn = on),
+                Switch(isOn, on => isOn = on, installsWhenIdle),
                 goOn
             }
         };
     }
 
     /// <summary>The detail line and the switch. It starts on, and counts only once they go on with it.</summary>
-    public static Control Switch(bool isOn, Action<bool> onChange)
+    public static Control Switch(bool isOn, Action<bool> onChange, bool installsWhenIdle)
     {
         var toggle = UiKit.Toggle(isOn, onChange);
         toggle.Name = "UpdatesSwitch";
@@ -54,7 +54,7 @@ internal sealed class UpdateQuestionWindow : Window
             Spacing = 12,
             Children =
             {
-                UiKit.Text(UpdateText.QuestionDetail, 12, UiKit.Muted, wrap: true),
+                UiKit.Text(UpdateText.QuestionDetail(installsWhenIdle), 12, UiKit.Muted, wrap: true),
                 UiKit.Row(UpdateText.SwitchTitle, toggle)
             }
         };

@@ -12,6 +12,8 @@ struct WindowPlan: Equatable, Sendable {
     var places: [Place] = []
     /// Nothing else was asked for, and every window in it is known.
     var isAll = false
+    /// How many of the places were said before anything else in the command.
+    var saidFirst = 0
 
     static let instructions = """
     Someone is talking to the assistant on their computer. The assistant can put whole windows in their place at once and needs to know which, as far as they have said it.
@@ -34,7 +36,7 @@ struct WindowPlan: Equatable, Sendable {
 
     /// `app`: the app that a name stands for, or nil. A window Benson is not sure of is left to the model that sees the screen.
     init(answer: String, app: (String) -> String?) {
-        var isKnown = true
+        var isKnown = true, before = 0
         for line in answer.split(whereSeparator: \.isNewline).map({ $0.trimmingCharacters(in: CharacterSet(charactersIn: " -*•.`\t")) }) where !line.isEmpty {
             let parts = line.split(separator: ":", maxSplits: 2).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 3, parts[0].lowercased() == "window", WindowArranger.Layout.isOnlyAPlace(parts[1]), let layout = WindowArranger.Layout(parts[1]),
@@ -44,20 +46,22 @@ struct WindowPlan: Equatable, Sendable {
                 continue
             }
             places.append(Place(app: app, layout: layout))
+            if isKnown { before += 1 }
         }
         // Two windows of one app cannot be told apart by its name.
         let twice = Set(places.map(\.app).filter { name in places.filter { $0.app == name }.count > 1 })
+        saidFirst = places.prefix(before).prefix { !twice.contains($0.app) }.count
         places.removeAll { twice.contains($0.app) }
         isAll = isKnown && twice.isEmpty && !places.isEmpty
     }
 
-    init(places: [Place] = [], isAll: Bool = false) { (self.places, self.isAll) = (places, isAll) }
+    init(places: [Place] = [], isAll: Bool = false, saidFirst: Int? = nil) { (self.places, self.isAll, self.saidFirst) = (places, isAll, saidFirst ?? places.count) }
 
     /// The question has one word, "full", for a window that fills the screen and for macOS's own full screen. The user's
     /// words tell which one they want.
     func meant(by said: String) -> WindowPlan {
         guard WindowArranger.Layout.isFullScreen(said) else { return self }
-        return WindowPlan(places: places.map { $0.layout == .maximize ? Place(app: $0.app, layout: .fullScreen) : $0 }, isAll: isAll)
+        return WindowPlan(places: places.map { $0.layout == .maximize ? Place(app: $0.app, layout: .fullScreen) : $0 }, isAll: isAll, saidFirst: saidFirst)
     }
 
     /// The places that count while the sentence goes on. After "open the terminal and move it to ..." the model may guess one.
@@ -209,6 +213,20 @@ final class EarlyArranger {
     /// The user goes on with the sentence that was just handed over. What it has said about windows is done now, not at its end.
     func goesOn() {
         if let handedOver, handedOver.isStillWanted() { moveWhatIsKnown(in: handedOver) }
+    }
+
+    /// The model writes its steps in an order of its own, and "the terminal on the right and X on the left" came out with X
+    /// first. What was said before everything else begins with `move`, up to the app that the first step is about anyway.
+    func beginWhatWasSaidFirst(before app: String?, move: (WindowPlan.Place) -> Task<WindowMove, Never>) -> [WindowPlan.Place] {
+        guard let said = handedOver, said.isStillWanted(), let plan = said.answer?.plan else { return [] }
+        var begun: [WindowPlan.Place] = []
+        for place in plan.places.prefix(plan.saidFirst) {
+            guard said.sure.contains(place), app.map(NameMatcher.joined) != NameMatcher.joined(place.app) else { break }
+            if said.moves.last(where: { $0.place.app == place.app })?.place == place { continue }
+            said.moves.append((place, move(place)))
+            begun.append(place)
+        }
+        return begun
     }
 
     private func moveWhatIsKnown(in sentence: Sentence) {

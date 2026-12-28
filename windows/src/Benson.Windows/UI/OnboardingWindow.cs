@@ -364,7 +364,7 @@ internal sealed class OnboardingWindow : Wpf.Window
         });
         center.Children.Add(new WpfControls.TextBlock
         {
-            Text = UpdateText.QuestionDetail,
+            Text = UpdateText.QuestionDetail(installsWhenIdle: true),
             FontSize = 13.5,
             Foreground = WpfHelpers.TextSecondaryBrush,
             TextAlignment = Wpf.TextAlignment.Center,

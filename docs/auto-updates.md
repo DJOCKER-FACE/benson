@@ -50,7 +50,7 @@ Before you tag a release, write its lines in `Resources/Shared/whats-new.json`: 
 - With automatic updates off, the card comes before the update instead, with **Update now**. That downloads, checks and installs this one version, whatever the switch says. Nobody sees two cards for one version.
 - An update that should not wait says why on its card, and asks everybody, also people with automatic updates on. "Later" brings it back the next day.
 - On Windows and Linux an update also waits while another app, such as an editor, has Benson's MCP server open. Replacing the files under it would break that server.
-- On Linux with Wayland it installs only on quit, because a restart could make the desktop ask for screen access again.
+- On Linux with Wayland it installs only on quit, because a restart could make the desktop ask for screen access again. So a card says that it is ready, with **Restart to update**. It goes away by itself, and comes back once a day until the update is in.
 - Copies in a read-only folder, or from a package manager, show the link.
 - A copy you build yourself asks too. Turn it off if you want to keep it: otherwise it is replaced with the next release.
 

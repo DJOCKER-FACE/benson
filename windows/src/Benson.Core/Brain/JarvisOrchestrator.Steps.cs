@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Benson.Core.Accessibility;
 using Benson.Core.Abstractions;
+using Benson.Core.Audio;
 using Benson.Core.Browser;
 using Benson.Core.Models;
 using Benson.Core.Networking;
@@ -65,6 +67,9 @@ public sealed partial class JarvisOrchestrator
             if (PixelsOf(frame, coordSpace) is { Width: > 0 } picture) Points.Add(frame!.ToImagePoint(at.X, at.Y), picture);
             return OrchestratorHelpers.TellPoint(frame, at, coordSpace);
         }
+
+        /// <summary>Windows that began to move before the first step, by the names of their apps, and that no step has asked for yet.</summary>
+        public ConcurrentDictionary<string, (WindowTileLayout Layout, MovingWindow Move)> SaidFirst { get; } = new();
 
         /// <summary>One line for each step, for the model's next look.</summary>
         public List<string> Results { get; } = [];
@@ -316,13 +321,15 @@ public sealed partial class JarvisOrchestrator
             {
                 if (run.Halted) continue;
                 await WaitWhileCommandGoesOnAsync(taskId, ct).ConfigureAwait(false);
+                bool isFirst = !begun;
                 if (IsInterrupted || !IsActiveTask(taskId) || !(begun || (begun = await begin(step).ConfigureAwait(false))))
                 {
                     run.Halted = true;
                     continue;
                 }
+                if (isFirst) await BeginWindowsSaidFirstAsync(run, step, ct).ConfigureAwait(false);
                 var taking = RunStepAsync(run, step, mayAsk: false, ct);
-                if (step.Op == "arrange_window") await MoveTogetherAsync(step, arrived, taking, taskId, ct).ConfigureAwait(false);
+                if (step.Op == "arrange_window") await MoveTogetherAsync(run, step, arrived, taking, taskId, ct).ConfigureAwait(false);
                 run.End = await taking.ConfigureAwait(false);
                 run.Halted = run.End != StepEnd.Next;
             }
@@ -331,18 +338,20 @@ public sealed partial class JarvisOrchestrator
     }
 
     /// <summary>Windows put in place one after the other move at the same time, those that arrive while the first is on its way too.</summary>
-    private async Task MoveTogetherAsync(ActionStep first, StepQueue arrived, Task taking, Guid taskId, CancellationToken ct)
+    private async Task MoveTogetherAsync(StepRun run, ActionStep first, StepQueue arrived, Task taking, Guid taskId, CancellationToken ct)
     {
         for (int i = 0; await arrived.PeekAsync(i, taking, ct).ConfigureAwait(false) is { Op: "arrange_window" } next; i++)
         {
-            if (i == 0) GetAhead(first, taskId);
-            GetAhead(next, taskId);
+            if (i == 0) GetAhead(run, first, taskId);
+            GetAhead(run, next, taskId);
         }
     }
 
     /// <summary>The step will be taken in a moment, and nothing before it stands in its way. Only what would be done without a question.</summary>
-    private void GetAhead(ActionStep step, Guid taskId)
+    private void GetAhead(StepRun run, ActionStep step, Guid taskId)
     {
+        // Already on its way, and it need not come to the front once more.
+        if (WentFirst(run, step) is not null) return;
         if (step.Target?.Trim() is not { Length: > 0 } target || WindowArranger.IsOnlyAPlace(target) || DesktopCommand.IsDesktopTarget(target) ||
             WindowArranger.LayoutOf(step.Layout) is not { } layout || !IsActiveTask(taskId) || IsInterrupted || IsVoiceHoldActive) return;
         var front = _ax.GetFrontmostApp();
@@ -464,6 +473,15 @@ public sealed partial class JarvisOrchestrator
         {
             Trace?.Invoke("step", $"{StepStory.InWords(step)} -> left out: nothing was asked");
             run.Took(step, new SingleExecResult(true, told));
+            return StepEnd.Next;
+        }
+        // Only when nothing behind it needs that window in front: words that are typed next would go into another one.
+        if (WentFirst(run, step) is { } wentFirst && (await wentFirst.Result.ConfigureAwait(false)).Worked &&
+            (run.NextOther is not { } nextOther || await nextOther(step, ct).ConfigureAwait(false) is not { } behindIt || !NeedsTheScreen(behindIt)))
+        {
+            run.SaidFirst.TryRemove(NameOfApp(step.Target), out _);
+            Trace?.Invoke("step", $"{StepStory.InWords(step)} -> left out: done before the first step");
+            run.Took(step, new SingleExecResult(true, "that window was put there before the first step, because the user said it first"));
             return StepEnd.Next;
         }
         if (run.Taken > 0 && NeedsTheScreen(step.Op))

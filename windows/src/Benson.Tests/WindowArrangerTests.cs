@@ -299,9 +299,9 @@ public sealed class WindowArrangerTests
 
     private static readonly Piece[] Done = [new(0, """{"say":"Done.","actions":[],"more_steps":false}""")];
 
-    internal static Desk TwoApps(string? step = null)
+    internal static Desk TwoApps(string? step = null, int afterMs = 0)
     {
-        var desk = new Desk(n => n == 1 && step is not null ? [new(0, $$"""{"say":"","actions":[{{step}}],"more_steps":true}""")] : Done);
+        var desk = new Desk(n => n == 1 && step is not null ? [new(afterMs, $$"""{"say":"","actions":[{{step}}],"more_steps":true}""")] : Done);
         desk.App.Set(Button("Save", 100, 100));
         desk.App.Open.AddRange([Window(7, "Slack"), Window(8, "Notes"), Window(9, "Firefox", "Lo-fi mix - YouTube")]);
         foreach (var window in desk.App.Open) desk.App.Placed[window.App.MainWindowHandle] = new WindowPlacement(new(200, 150, 900, 600), Area);

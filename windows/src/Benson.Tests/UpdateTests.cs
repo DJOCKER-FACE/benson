@@ -966,9 +966,39 @@ public class AutoUpdaterTests
         using var updater = NewUpdater(installsWhenIdle: false);
         await Run(updater, TimeSpan.FromHours(3));
         Assert.That(_helpers, Is.Empty, "never while running, when a relaunch could ask the user something");
+        Assert.That(updater.InstallsWhenIdle, Is.False);
         updater.OnQuit();
         Assert.That(_helpers, Is.EqualTo(new[] { false }));
         Assert.That(_quits, Is.Zero);
+    }
+
+    /// <summary>The whole way: found, downloaded, said on the card, and installed with its button.</summary>
+    [Test]
+    public async Task ACardSaysThatItIsReadyWhereBensonDoesNotRestartByItself()
+    {
+        Publish("0.6.0");
+        using var updater = NewUpdater(installsWhenIdle: false);
+        var news = UpdateNews.For(_state, updater, new UpdateNews.Shell
+        {
+            Activity = () => _activity,
+            IsAskingAboutUpdates = () => false,
+            SecondsSinceInput = () => 0,
+            IsFilmOrTalk = () => false,
+            IsPointerOnCard = () => false,
+            Open = _ => { },
+            Write = () => { },
+            OnAppThread = action => action()
+        });
+        await Run(updater, TimeSpan.FromHours(2));
+        for (int i = 0; i < 200 && _state.UpdateCard is null; i++)
+        {
+            await Task.Delay(5);
+            news.Tick();
+        }
+        Assert.That((_state.UpdateCard?.Kind, _state.UpdateCard?.Notes.Version), Is.EqualTo((UpdateCardKind.IsReady, "0.6.0")));
+        Assert.That((_helpers.Count, _quits), Is.EqualTo((0, 0)));
+        news.Answer(yes: true);
+        Assert.That((_helpers.Single(), _quits), Is.EqualTo((true, 1)), "it comes back as the new version");
     }
 
     [Test]

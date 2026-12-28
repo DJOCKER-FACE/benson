@@ -2417,8 +2417,9 @@ public final class WakeAndSTTManager {
         case node, device
     }
 
+    /// The only place that opens the microphone, so nothing gets around mute.
     private func installAudioEngineTapAndStart() -> AVAudioFormat? {
-        guard hasMicrophone() else { return nil }
+        guard !AppState.shared.isMuted, hasMicrophone() else { return nil }
         hasOpenedMicrophone = true
         if !audioEngine.isRunning {
             audioEngine.reset()
@@ -2464,8 +2465,9 @@ public final class WakeAndSTTManager {
     /// Cleanly rebuilds the CoreAudio tap + AVAudioConverter on route / format changes (e.g. AirPods joining a
     /// FaceTime/Zoom/Discord call and switching 48 kHz A2DP -> 8 kHz / 16 kHz HFP) with debounced retries so
     /// Jarvis NEVER goes permanently deaf mid-call!
-    private func handleAudioConfigurationChange() {
-        guard AppState.shared.isWakeListeningEnabled, isRunning || hasMicrophone() else { return }
+    /// Muted, or with the screen locked, the microphone stays closed: headphones that connect do not open it again.
+    func handleAudioConfigurationChange() {
+        guard AppState.shared.hearsAnswers, isRunning || hasMicrophone() else { return }
         // The notification is delivered asynchronously, after the voice-processing toggle that
         // caused it has finished, so a boolean "reconfiguring" flag is already false by then.
         // A timestamp recognises it as our own echo.
@@ -2492,7 +2494,7 @@ public final class WakeAndSTTManager {
             var deferredForReply = false
             for (attempt, delayMs) in retryDelaysMs.enumerated() {
                 try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
-                guard !Task.isCancelled, let self, AppState.shared.isWakeListeningEnabled else { return }
+                guard !Task.isCancelled, let self, AppState.shared.hearsAnswers else { return }
 
                 // Never reset the engine while the shared playback node is mid-reply and capture is
                 // still healthy: that would stop the reply and rebuild the mic tap as the user answers.

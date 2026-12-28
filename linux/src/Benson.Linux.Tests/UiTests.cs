@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.Themes.Fluent;
 using Benson.Core.Brain;
 using Benson.Core.Models;
@@ -266,6 +267,7 @@ public sealed class UiTests
             state.ShowReply("The build finished with 2 warnings.", autoHideAfter: 30, speak: false);
             card.Sync();
             Assert.That(card.IsVisible, Is.True);
+            TheReplyCardCanBeReadOnBothSurfaces(state, card);
             state.HideReply();
             card.Sync();
             Assert.That(card.IsVisible, Is.False);
@@ -422,7 +424,8 @@ public sealed class UiTests
             foreach (bool presses in new[] { false, true })
             {
                 state.UpdatesAutomatically = false;
-                var question = new UpdateQuestionWindow(state);
+                var question = new UpdateQuestionWindow(state, installsWhenIdle: presses);
+                Assert.That(question.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text), Does.Contain(UpdateText.QuestionDetail(presses)));
                 question.Show();
                 Assert.That(question.GetLogicalDescendants().OfType<ToggleSwitch>().Single().IsChecked, Is.True);
                 if (presses)
@@ -669,6 +672,30 @@ public sealed class UiTests
         Remember = kept => state.UpdateCards = kept
     };
 
+    /// <summary>The card is light over a dark desktop and dark over a light one. Its words and buttons stand out on both.</summary>
+    private static void TheReplyCardCanBeReadOnBothSurfaces(AppState state, ReplyCardWindow card)
+    {
+        static double Light(Color c)
+        {
+            static double Part(byte v) => v / 255.0 <= 0.04045 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+            return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+        }
+        static Color Of(IBrush? brush) => ((ISolidColorBrush)brush!).Color;
+        static double Contrast(Color a, Color b) => (Math.Max(Light(a), Light(b)) + 0.05) / (Math.Min(Light(a), Light(b)) + 0.05);
+
+        foreach (bool light in new[] { true, false })
+        {
+            state.ReplyUseLightSurface = light;
+            card.Sync();
+            var surface = Of(((Border)card.Content!).Background);
+            Assert.That(Light(surface) > 0.5, Is.EqualTo(light));
+            Assert.That(Contrast(Of(card.GetLogicalDescendants().OfType<TextBlock>().First().Foreground), surface), Is.GreaterThan(4.5));
+            foreach (string label in new[] { "Copy", "Close" })
+                Assert.That(Contrast(Of(card.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == label).Foreground), surface), Is.GreaterThan(4.5), $"{label}, light: {light}");
+            Assert.That(card.ActualThemeVariant, Is.EqualTo(light ? Avalonia.Styling.ThemeVariant.Light : Avalonia.Styling.ThemeVariant.Dark), "for the button under the pointer");
+        }
+    }
+
     /// <summary>The card about an update: what is new, its buttons, and it makes room for typing and for a question.</summary>
     private void TheCardAboutAnUpdateIsUnderTheBar()
     {
@@ -801,6 +828,7 @@ public sealed class BarSnapshotTests
                 Save("mic-paused", s => s.IsListeningPausedForLock = true);
                 Save("open-mic", s => { s.IsWakeListeningEnabled = true; s.IsSessionAwake = true; });
                 Save("listening", s => { s.Phase = JarvisPhase.Listening; s.VoiceMeter.Update(0.6f); });
+                Save("update-ready", s => s.UpdateCard = new UpdateCard(UpdateCardKind.IsReady, new UpdateNotes("1.2.2", lines: ["It watches a window for you", "It is quicker"])));
                 Save("thinking", s => s.Phase = JarvisPhase.Thinking);
                 Save("working", s => { s.Phase = JarvisPhase.Acting; s.LiveStatusText = "Clicking"; });
                 Save("paused", s => { s.Phase = JarvisPhase.Acting; s.PausedByUserTakeover = true; });

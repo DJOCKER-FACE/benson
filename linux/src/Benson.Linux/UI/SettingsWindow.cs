@@ -320,7 +320,7 @@ internal sealed class SettingsWindow : Window
         {
             if (_state.ShouldAskAboutUpdates)
             {
-                var question = UiKit.Section(UpdateText.Question, UpdateQuestionWindow.Switch(_updatesChoice, on => _updatesChoice = on));
+                var question = UiKit.Section(UpdateText.Question, UpdateQuestionWindow.Switch(_updatesChoice, on => _updatesChoice = on, _host.UpdatesInstallWhenIdle));
                 question.Name = "UpdateQuestion";
                 stack.Children.Add(question);
             }

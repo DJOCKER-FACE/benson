@@ -58,6 +58,13 @@ public sealed class EarlyArrangeTests
         AssertPlan("window: left: Terminal\nwindow: right: Terminal\nwindow: right: Calculator", [new("Calculator", WindowTileLayout.RightHalf)], false);
     }
 
+    [TestCase("window: right: Terminal\nother: open X\nwindow: left: Calculator", 1)]
+    [TestCase("window: right: Terminal\nwindow: left: x.com", 1, Description = "a site is no app")]
+    [TestCase("window: left: x.com\nwindow: right: Terminal", 0)]
+    [TestCase("window: left: Terminal\nwindow: right: Terminal\nwindow: right: Calculator", 0, Description = "two windows of one app")]
+    [TestCase("window: right: Terminal\nwindow: left: Calculator\nunfinished", 2)]
+    public void ItIsKnownWhatWasSaidBeforeEverythingElse(string answer, int places) => Assert.That(Plan(answer).SaidFirst, Is.EqualTo(places));
+
     [Test]
     public void TheQuestionSaysWhatIsOpenAndWhetherTheSentenceGoesOn()
     {
@@ -272,7 +279,58 @@ public sealed class EarlyArrangeTests
         Assert.That(desk.Asked, Has.Count.EqualTo(EarlyArranger.MostQuestions));
     }
 
+    /// <summary>
+    /// "Open terminal on the right and open X on the left": the answer about the windows came while the model was looking, and
+    /// the model wrote X first.
+    /// </summary>
+    [Test]
+    public async Task WhatWasSaidFirstGoesBeforeTheFirstStep()
+    {
+        const string said = "open terminal on the right and open X on the left";
+        var notes = new WindowPlace("Notes", WindowTileLayout.TopHalf);
+        static WindowPlan First(int count, params WindowPlace[] places) => new(places) { SaidFirst = count };
+        async Task<List<string>> Begun(WindowPlan plan, string? before = null, bool isWanted = true, string words = said, int times = 1)
+        {
+            var (arranger, desk) = Arranger((words, plan));
+            desk.IsModelLooking = true;
+            await arranger.HandOverAsync(words, () => isWanted);
+            Assert.That(desk.Moved, Is.Empty, "not under the model");
+            var began = new List<string>();
+            for (int i = 0; i < times; i++)
+                arranger.BeginWhatWasSaidFirst(before, place =>
+                {
+                    began.Add(place.App);
+                    return new(Task.FromResult(new WindowMove(true, "", "", place.App, place.Layout)), static () => { });
+                });
+            return began;
+        }
+        Assert.That(await Begun(First(1, Terminal), times: 2), Is.EqualTo(new[] { "Terminal" }), "once");
+        Assert.That(await Begun(First(0, Terminal)), Is.Empty, "X was said first");
+        Assert.That(await Begun(First(1, Terminal), "terminal"), Is.Empty, "the first step is about it");
+        Assert.That(await Begun(First(3, Terminal, Calculator, notes), "Calculator", words: "terminal right calculator left notes top"), Is.EqualTo(new[] { "Terminal" }), "only what was said before the step's own app");
+        Assert.That(await Begun(First(2, notes, Terminal)), Is.Empty, "nobody said top, so that is a guess, and the next one was not first");
+        Assert.That(await Begun(First(1, Terminal), isWanted: false), Is.Empty, "the user has said something else");
+    }
+
     // ---------------- at work ----------------
+
+    private const string BrowserLeft = """{"op":"arrange_window","target":"Firefox","layout":"left"}""", NotesRight = """{"op":"arrange_window","target":"Notes","layout":"right"}""";
+
+    /// <summary>The model writes the browser first, and asks for the notes too, or leaves them out, or types into them next.</summary>
+    [TestCase(BrowserLeft + "," + NotesRight, 9, "that window was put there before the first step")]
+    [TestCase(BrowserLeft, 9, "ALREADY DONE before your first step, because the user said it first: Notes is on the right half now (checked)")]
+    [TestCase(BrowserLeft + "," + NotesRight + """,{"op":"key","key":"end"}""", 8, "Notes is on the right half now (checked)")]
+    [CancelAfter(30_000)]
+    public async Task TheWindowNamedLastEndsInFront(string steps, int front, string told)
+    {
+        using var desk = WindowArrangerTests.TwoApps(steps, afterMs: 400);
+        desk.Brain.AskEarly = static (_, _, _) => Task.FromResult<EarlyReply?>(new EarlyReply("window: right: Notes\nother: open YouTube on the left", 0, 0, 0));
+        await desk.Do("put my notes on the right and open YouTube on the left, then tell me what it says");
+        Assert.That(desk.App.Placed[80].Frame, Is.EqualTo(WindowArrangerTests.RightHalf), desk.Told());
+        Assert.That(desk.App.Placed[90].Frame, Is.EqualTo(WindowArrangerTests.LeftHalf));
+        Assert.That(desk.App.Pid, Is.EqualTo(front), desk.Told());
+        Assert.That(desk.Model.Asked(2), Does.Contain(told));
+    }
 
     /// <summary>The model that is asked for the plan answers with these lines. The one that sees the screen says "Done.".</summary>
     private static LoopTests.Desk Asked(string plan, List<string>? questions = null, Task? after = null)

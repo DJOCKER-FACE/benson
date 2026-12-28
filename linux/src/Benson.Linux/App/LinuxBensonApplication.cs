@@ -446,7 +446,7 @@ internal sealed class LinuxBensonApplication : IOverlayHost, IOwnWindowsProvider
         MicFailure: () => _wakeStt.LastMicFailureDetail,
         LaunchAtLogin: () => Autostart.IsEnabled,
         SetLaunchAtLogin: Autostart.SetEnabled,
-        UpdatesInstallWhenIdle: !_platform.Session.IsWayland,
+        UpdatesInstallWhenIdle: _updater.InstallsWhenIdle,
         RestartToUpdate: RestartToUpdate,
         InstallGnomeShortcuts: async () => (await GnomeShortcuts.InstallAsync(Environment.ProcessPath ?? "benson", _state.Shortcuts).ConfigureAwait(false)).Detail,
         RefusedShortcuts: RefusedShortcutsText,
@@ -894,7 +894,7 @@ internal sealed class LinuxBensonApplication : IOverlayHost, IOwnWindowsProvider
 
     private void AskAboutUpdates()
     {
-        _updateQuestion = new UpdateQuestionWindow(_state);
+        _updateQuestion = new UpdateQuestionWindow(_state, _updater.InstallsWhenIdle);
         _updateQuestion.Closed += (_, _) => _updateQuestion = null;
         _updateQuestion.Show();
     }
