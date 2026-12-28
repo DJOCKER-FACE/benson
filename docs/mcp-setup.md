@@ -4,7 +4,7 @@ Benson runs as a local MCP server over standard input and output (stdio). The cl
 
 Install `Benson.app` in `/Applications`, open it once, and follow its setup. Allow Accessibility for desktop controls and Screen Recording if you intend to use screenshots. macOS may ask for these permissions for the app that starts Benson, such as T3 Code or your terminal, so allow them there too.
 
-Before testing MCP, close browser tabs with banking, payment, or password-manager pages: Benson's MCP server does not yet hide those tabs. See [how Benson handles privacy](how-it-works.md).
+Password managers, apps you hide in Benson, and browsers on a bank, payment or password manager site are left out of what the client gets. Close anything else that you don't want it to see. See [how Benson handles privacy](how-it-works.md).
 
 ## T3 Code
 
