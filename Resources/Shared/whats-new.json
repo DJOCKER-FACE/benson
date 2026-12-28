@@ -1,0 +1,23 @@
+{
+  "comment": "What the next release brings, for the people who use Benson: one to four short lines for each system, in plain words. The app shows them once after the update, and the release signs them into benson-update.json for copies that ask before they update. `important` is one sentence about what this update mends when it should not wait, and empty for every other release. `version` has to be the version that is released.",
+  "version": "1.2.0",
+  "important": "",
+  "mac": [
+    "Looks things up in the corner while you carry on: “in the background, find out when the next SpaceX launch is”",
+    "Watches a window for you: “tell me when the download is done”",
+    "Does things later or every day: “every weekday at 9, open my mail”",
+    "Makes little apps: “make me a small pomodoro timer”"
+  ],
+  "windows": [
+    "Watches a window for you: “tell me when the download is done”",
+    "Does things later or every day: “every weekday at 9, open my mail”",
+    "Shows your words in the bar while you speak",
+    "Goes quiet the moment you say “mute”"
+  ],
+  "linux": [
+    "Watches a window for you on X11: “tell me when the download is done”",
+    "Does things later or every day: “every weekday at 9, open my mail”",
+    "Shows your words in the bar while you speak",
+    "Goes quiet the moment you say “mute”"
+  ]
+}

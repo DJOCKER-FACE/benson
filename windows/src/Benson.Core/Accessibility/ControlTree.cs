@@ -363,20 +363,37 @@ public static partial class ControlTree
         };
     }
 
-    /// <summary>The controls of a page that are below what can be seen of it, from top to bottom.</summary>
-    public static List<(AXNodeSnapshot Snapshot, ControlNode Node)> Below(IEnumerable<ControlNode> hidden, double bottom, int atMost)
+    /// <summary>The controls of a page that are outside what can be seen of it: those below from top to bottom, then those above, the nearest first.</summary>
+    public static List<(AXNodeSnapshot Snapshot, ControlNode Node)> OutsideView(IReadOnlyCollection<ControlNode> hidden, RectD view, int atMostBelow, int atMostAbove)
     {
-        var below = new List<(AXNodeSnapshot, ControlNode)>();
-        foreach (var n in hidden.Where(n => IsLargeEnough(n.Box) && n.Box!.Value.Y >= bottom - 6 && !n.IsPassword).OrderBy(n => n.Box!.Value.Y).ThenBy(n => n.Box!.Value.X))
+        var found = new List<(AXNodeSnapshot, ControlNode)>();
+        var named = hidden.Where(n => IsLargeEnough(n.Box) && !n.IsPassword).ToList();
+        Add(named.Where(n => IsBelow(n.Box!.Value, view)).OrderBy(n => n.Box!.Value.Y).ThenBy(n => n.Box!.Value.X), atMostBelow, isAbove: false);
+        Add(named.Where(n => IsAbove(n.Box!.Value, view)).OrderByDescending(n => n.Box!.Value.Bottom).ThenBy(n => n.Box!.Value.X), atMostAbove, isAbove: true);
+        return found;
+
+        void Add(IEnumerable<ControlNode> controls, int atMost, bool isAbove)
         {
-            var (role, use) = RoleOf(n, new Place(null, n, null, false));
-            string title = Clean(n.Name, n.Type == UiaType.MenuItem);
-            if (use != Use.Control || title.Length == 0 || SensitiveFields.Hides(role, n.Name, n.AutomationId, n.HelpText)) continue;
-            below.Add((Snapshot(new Found(n, role, use, title, ValueOf(n, role), false, null, n.Box!.Value), below.Count + 1, false, false), n));
-            if (below.Count >= atMost) break;
+            int left = atMost;
+            foreach (var n in controls)
+            {
+                if (left == 0) return;
+                var (role, use) = RoleOf(n, new Place(null, n, null, false));
+                string title = Clean(n.Name, n.Type == UiaType.MenuItem);
+                if (use != Use.Control || title.Length == 0 || SensitiveFields.Hides(role, n.Name, n.AutomationId, n.HelpText)) continue;
+                found.Add((Snapshot(new Found(n, role, use, title, ValueOf(n, role), false, null, n.Box!.Value), found.Count + 1, false, false) with { IsAbove = isAbove }, n));
+                left--;
+            }
         }
-        return below;
     }
+
+    /// <summary>Nothing can be done with a control of which no more than this many points show.</summary>
+    private const int Edge = 6;
+
+    public static bool IsBelow(RectD box, RectD view) => box.Y >= view.Bottom - Edge;
+
+    /// <summary>Links that only a screen reader finds are often kept far to the left, and no scrolling brings those into view.</summary>
+    public static bool IsAbove(RectD box, RectD view) => box.Bottom <= view.Y + Edge && box.Right > view.X && box.X < view.Right;
 
     // ---------------- what is told to nobody ----------------
 

@@ -849,8 +849,10 @@ public final class InputInjector: @unchecked Sendable {
         }
     }
 
-    /// The app has dealt with the last click, so the pointer can go home.
-    func screenIsAtRest() {
+    /// The app has dealt with the last click, so the pointer can go home. `broughtMore`: the click brought up controls that
+    /// may only be there while the pointer is over them.
+    func screenIsAtRest(broughtMore: Bool = false) {
+        if broughtMore { return borrowed.withLock { $0.keep() } }
         borrowed.withLock { if let home = $0.giveBack(now: currentMouseLocation()) { warpRestorePhysicalCursor(to: home) } }
     }
 
@@ -1446,7 +1448,7 @@ public final class InputInjector: @unchecked Sendable {
         case .top: key = (kVK_UpArrow, [.maskControl, .maskSecondaryFn, .maskNumericPad])
         case .bottom: key = (kVK_DownArrow, [.maskControl, .maskSecondaryFn, .maskNumericPad])
         case .maximize: key = (kVK_ANSI_F, [.maskControl, .maskSecondaryFn])
-        case .topLeft, .topRight, .bottomLeft, .bottomRight: return
+        case .topLeft, .topRight, .bottomLeft, .bottomRight, .fullScreen: return
         }
         let source = cachedEventSource ?? CGEventSource(stateID: .hidSystemState)
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key.code), keyDown: true),

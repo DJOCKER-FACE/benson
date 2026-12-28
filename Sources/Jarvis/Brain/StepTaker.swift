@@ -113,6 +113,8 @@ final class StepTaker {
             if arrived.isEmpty, !(await hasMore()) { return }
             let step = arrived.removeFirst()
             if run.isHalted { continue }
+            // As long as nothing of the answer is used, it can still be dropped for what the user says now.
+            if !hasBegun { await hands.waitWhileUserSpeaks() }
             guard !Task.isCancelled, hands.isCurrent, !hands.isInterrupted else {
                 run.isHalted = true
                 continue

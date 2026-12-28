@@ -68,7 +68,7 @@ public sealed partial class WindowsAccessibilityEngine
         if (Quietly(() => Uia.ReadAgain(entry)) is not { IsOffscreen: false, Box: { Width: >= 2, Height: >= 2 } box }) return false;
         if (Quietly(() => Uia.At(box.Center)) is not { } there || (there.Key != entry.Key && there.Name != entry.Name)) return false;
         if (!IsPointAllowedForRawInput(box.Center, out _)) return false;
-        Win32.SendTaggedLeftClick(box.Center.X, box.Center.Y, backgroundOnly);
+        Win32.SendTaggedLeftClick(box.Center.X, box.Center.Y, preserveCursor: backgroundOnly || !Win32.KeyboardFollowsPointer());
         return true;
     }, PressMs, false);
 
@@ -88,7 +88,7 @@ public sealed partial class WindowsAccessibilityEngine
         catch { now = null; }
         if (now?.Box is not { Width: >= 2, Height: >= 2 } box || now.IsOffscreen) return new ToolExecResult(false, $"UI element #{id} is not on screen any more");
         if (!IsPointAllowedForRawInput(box.Center, out string blockReason)) return new ToolExecResult(false, blockReason);
-        Win32.SendTaggedLeftClick(box.Center.X, box.Center.Y, backgroundOnly);
+        Win32.SendTaggedLeftClick(box.Center.X, box.Center.Y, preserveCursor: backgroundOnly || !Win32.KeyboardFollowsPointer());
         return new ToolExecResult(true, backgroundOnly ? $"Background clicked UI element #{id}" : $"Clicked center of UI element #{id}");
     }
 

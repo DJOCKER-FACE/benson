@@ -43,7 +43,11 @@ final class OpenRouterTests: XCTestCase {
     }
 
     func testCatalogConstantsAndAnthropicMessagesRouting() {
-        XCTAssertEqual(OpenRouterCatalog.defaultModel, "anthropic/claude-haiku-5.5")
+        XCTAssertEqual(OpenRouterCatalog.defaultModel, OpenRouterCatalog.quickPicks[0].id)
+        XCTAssertTrue(OpenRouterCatalog.quickPicks[0].title.contains("recommended"))
+        XCTAssertEqual(OpenRouterCatalog.startingModel(saved: nil, workedWithOpenRouter: false), "deepseek/deepseek-v4.1-flash-1214")
+        XCTAssertEqual(OpenRouterCatalog.startingModel(saved: nil, workedWithOpenRouter: true), "anthropic/claude-haiku-5.5", "nobody's model changes by an update")
+        XCTAssertEqual(OpenRouterCatalog.startingModel(saved: "z-ai/glm-5.4", workedWithOpenRouter: true), "z-ai/glm-5.4")
         XCTAssertEqual(OpenRouterCatalog.appTitle, "Benson")
         XCTAssertEqual(OpenRouterCatalog.appReferer, "https://github.com/kenveroworks/benson")
 
@@ -77,7 +81,7 @@ final class OpenRouterTests: XCTestCase {
             systemPrompt: "sys",
             messages: [ConversationMessage(role: .user, text: "open notes")],
             tier: .vision,
-            modelID: OpenRouterCatalog.defaultModel,
+            modelID: OpenRouterCatalog.haikuModel,
             apiKey: "or-test-key",
             customBaseURL: OpenRouterCatalog.baseURL
         )

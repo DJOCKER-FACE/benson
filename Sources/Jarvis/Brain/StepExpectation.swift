@@ -94,6 +94,13 @@ public enum StepExpectation: Sendable, Equatable {
         return (last == "enter" || last == "return") && !keys.contains("shift")
     }
 
+    /// Closes a tab, a window or an app: what shows next is what was behind it.
+    static func closes(_ step: ActionStep) -> Bool {
+        if step.op == "close_tab" || step.op == "close_app" { return true }
+        guard step.op == "key" || step.op == "hotkey", case let keys = keys(step), let last = keys.last else { return false }
+        return (last == "w" || last == "q") && keys.contains { $0 == "cmd" || $0 == "command" }
+    }
+
     /// Keys that go on to another cell, or empty the chosen one.
     static func staysInCells(_ step: ActionStep) -> Bool {
         guard step.op == "key" || step.op == "hotkey", case let keys = keys(step).filter({ $0 != "shift" }), keys.count == 1 else { return false }

@@ -269,8 +269,9 @@ public sealed partial class WindowsAccessibilityEngine
 
     // ---------------- what one would have to scroll to ----------------
 
-    /// <summary>How long looking below the visible part may take.</summary>
-    private const int BelowMs = 400;
+    /// <summary>How long looking outside the visible part may take.</summary>
+    private const int OutsideMs = 400;
+    private const int MostAbove = 30;
     private const int EntriesMs = 700, MostEntries = 1000;
 
     public IReadOnlyList<AXNodeSnapshot> FurtherDown(int atMost = 60)
@@ -287,8 +288,8 @@ public sealed partial class WindowsAccessibilityEngine
         if (page?.Box is not { Height: > 40 } seen) return [];
         try
         {
-            double bottom = Math.Min(seen.Bottom, System.Windows.Forms.Screen.AllScreens.Max(s => s.Bounds.Bottom));
-            var found = ControlTree.Below(Uia.Below(page, bottom, atMost, BelowMs), bottom, atMost);
+            var view = seen with { Height = Math.Min(seen.Bottom, System.Windows.Forms.Screen.AllScreens.Max(s => s.Bounds.Bottom)) - seen.Y };
+            var found = ControlTree.OutsideView(Uia.OutsideView(page, view, atMost, MostAbove, OutsideMs), view, atMost, MostAbove);
             lock (_lock) Remember(found.Select(f => f.Node));
             return found.ConvertAll(f => f.Snapshot);
         }
@@ -355,7 +356,7 @@ public sealed partial class WindowsAccessibilityEngine
             return [.. TopWindows().Where(w => !IsClickThrough(w.Handle)).Select(w =>
             {
                 var (pid, process, app) = ResolveEffectiveWindowProcess(w.Handle);
-                return new WindowOnScreen(new RunningAppInfo(pid, app, process, w.Handle), w.Frame);
+                return new WindowOnScreen(new RunningAppInfo(pid, app, process, w.Handle), w.Frame, Covers: Win32.HidesWhatIsBehind(w.Handle));
             })];
         }
         catch

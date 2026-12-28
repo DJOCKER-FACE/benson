@@ -52,6 +52,25 @@ struct WindowPlan: Equatable, Sendable {
     }
 
     init(places: [Place] = [], isAll: Bool = false) { (self.places, self.isAll) = (places, isAll) }
+
+    /// The question has one word, "full", for a window that fills the screen and for macOS's own full screen. The user's
+    /// words tell which one they want.
+    func meant(by said: String) -> WindowPlan {
+        guard WindowArranger.Layout.isFullScreen(said) else { return self }
+        return WindowPlan(places: places.map { $0.layout == .maximize ? Place(app: $0.app, layout: .fullScreen) : $0 }, isAll: isAll)
+    }
+
+    /// The places that count while the sentence goes on. After "open the terminal and move it to ..." the model may guess one.
+    /// Its own word for the place has to be among the user's, once for every window, or two answers in a row agree.
+    func surePlaces(said: String, before: [Place]) -> [Place] {
+        var words = WindowArranger.Layout.wordCounts(said)
+        return places.filter { place in
+            let own = place.layout.isWholeScreen ? words.keys.first { words[$0]! > 0 && WindowArranger.Layout.isFull($0) }.map { [$0] } : place.layout.ownWords
+            guard let own, own.allSatisfy({ words[$0, default: 0] > 0 }) else { return before.contains(place) }
+            for word in own { words[word]! -= 1 }
+            return true
+        }
+    }
 }
 
 /// What came of moving one window.
@@ -101,6 +120,8 @@ final class EarlyArranger {
         fileprivate var last: Question?
         /// Of the newest question that was answered.
         fileprivate var answer: (id: Int, plan: WindowPlan)?
+        /// The places in it that were surely said.
+        fileprivate var sure: [WindowPlan.Place] = []
         fileprivate var moves: [(place: WindowPlan.Place, task: Task<WindowMove, Never>)] = []
         fileprivate var names = 0, wordsAtLastQuestion = 0, askedAgain = 0
         fileprivate var isTaken = false
@@ -132,12 +153,36 @@ final class EarlyArranger {
 
     /// Nothing more is moved for what was said.
     func drop() {
-        for sentence in [sentence, before].compactMap({ $0 }) {
-            sentence.isStillWanted = { false }
-            sentence.moves.forEach { $0.task.cancel() }
-        }
+        [sentence, before].compactMap { $0 }.forEach(Self.leaveOut)
         (before, handedOver) = (nil, nil)
         sentence = Sentence()
+    }
+
+    /// The command was carried out in another way, such as with a key. What is being said by now goes on.
+    func wasDoneOtherwise() {
+        guard let done = handedOver else { return }
+        Self.leaveOut(done)
+        handedOver = nil
+    }
+
+    /// What is being said now is somebody else's.
+    func leaveOutThis() {
+        Self.leaveOut(sentence)
+        sentence = Sentence()
+    }
+
+    /// What was said last was not for Benson. A command that is being carried out keeps its windows.
+    func leaveOutUntaken() {
+        if let last = before, !last.isTaken {
+            Self.leaveOut(last)
+            before = nil
+        }
+        if !sentence.isTaken { leaveOutThis() }
+    }
+
+    private static func leaveOut(_ sentence: Sentence) {
+        sentence.isStillWanted = { false }
+        sentence.moves.forEach { $0.task.cancel() }
     }
 
     /// The words so far, and how many apps they name.
@@ -148,12 +193,15 @@ final class EarlyArranger {
         if sentence.names == 0 { sentence.wordsAtLastQuestion = count - 1 }
         // With the next name, what was said about the one before is complete.
         let isNextName = sentence.names > 0 && names > sentence.names
-        let lacksPlace = sentence.questions > 0 && sentence.askedAgain < 2 && (sentence.answer?.plan.places.count ?? 0) < names
+        let lacksPlace = sentence.questions > 0 && sentence.askedAgain < 2 && sentence.sure.count < names
         guard isNextName || count >= sentence.wordsAtLastQuestion + (lacksPlace ? Self.wordsUntilAgain : Self.wordsAfterName) else { return }
         sentence.askedAgain = isNextName ? 0 : sentence.askedAgain + (lacksPlace ? 1 : 0)
         sentence.wordsAtLastQuestion = count
         question(words, isFinished: false, in: sentence)
     }
+
+    /// The app is on its way to its place, or there, so it was in front already.
+    func hasMoved(_ app: String) -> Bool { sentence.moves.contains { $0.place.app == app } }
 
     /// The user has stopped talking, perhaps only for a moment.
     func paused(_ words: String) { question(words, isFinished: true, in: sentence) }
@@ -164,7 +212,7 @@ final class EarlyArranger {
     }
 
     private func moveWhatIsKnown(in sentence: Sentence) {
-        for place in sentence.answer?.plan.places ?? [] where sentence.moves.last(where: { $0.place.app == place.app })?.place != place {
+        for place in sentence.sure where sentence.moves.last(where: { $0.place.app == place.app })?.place != place {
             sentence.moves.append((place, move(place)))
         }
     }
@@ -200,6 +248,7 @@ final class EarlyArranger {
         let id = sentence.questions
         let task = Task { () -> WindowPlan? in
             guard let plan = await self.ask(words, isFinished), sentence.isStillWanted(), id > sentence.answer?.id ?? 0 else { return nil }
+            sentence.sure = isFinished && plan.isAll ? plan.places : plan.surePlaces(said: words, before: sentence.answer?.plan.places ?? [])
             sentence.answer = (id, plan)
             guard plan.isAll || !self.isModelLooking() else { return plan }
             self.moveWhatIsKnown(in: sentence)

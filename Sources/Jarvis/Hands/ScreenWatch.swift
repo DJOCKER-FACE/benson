@@ -118,6 +118,8 @@ final class ScreenWatch {
     private var pressed: AXNodeSnapshot?
     /// What the press before the last step was on, and the screen until then, when it brought something.
     private var opened: (by: AXNodeSnapshot, before: ScreenDigest)?
+    /// The screen before the first of the menus that opened one after another.
+    private var underMenus: ScreenDigest?
     private var moving = OwnMovement()
     private var came: [ScreenDigest.Item] = []
     private var windows: [ScreenDigest] = []
@@ -144,6 +146,7 @@ final class ScreenWatch {
     /// read, for a request that began while the user was still speaking.
     func show(_ shown: DesktopContextSnapshot, limit: Int, ageMs: Int = 0) {
         let digest = ScreenDigest(shown)
+        noteMenus()
         earlier = (seen, seenDigest, came, shownAt)
         if let nowDigest { remember(nowDigest, leftFor: digest) }
         if let old = seenDigest, !ScreenChange.isSameWindow(old, digest) { moving = OwnMovement() }
@@ -174,16 +177,39 @@ final class ScreenWatch {
     func receipt(_ fresh: DesktopContextSnapshot) -> String {
         let digest = ScreenDigest(fresh)
         note(digest)
-        guard let seenDigest else { return ScreenReceipt.heading + "nothing yet" }
+        // For an answer from knowledge only a few controls were read. What this look has beside them is not new.
+        guard let seenDigest, limit >= ControlList.lines else { return ScreenReceipt.heading + "nothing yet" }
+        let change = ScreenChange.between(seenDigest, digest, ignoring: moving), title = (was: seenDigest.window, now: digest.window)
+        // What an app that is slow to answer, or does not answer at all, says nothing of may still be there.
+        if digest.isPartial || digest.isEmpty { return ScreenReceipt.write(change.withoutGone, title: title) }
         let there = Set(digest.items.map(ScreenReceipt.name)).union(digest.otherNames.compactMap { $0.split(separator: "\u{1F}").last.map(String.init) })
         let flashed = came.filter { !there.contains(ScreenReceipt.name($0)) && !moving.movesByItself($0) }
-        return ScreenReceipt.write(ScreenChange.between(seenDigest, digest, ignoring: moving), flashed: flashed.suffix(3).map(ScreenReceipt.name))
+        return ScreenReceipt.write(change, flashed: flashed.suffix(3).map(ScreenReceipt.name), title: title)
     }
 
     var changeSinceLook: ScreenDifference? {
         guard let seenDigest, let nowDigest else { return nil }
         return ScreenChange.between(seenDigest, nowDigest, ignoring: moving)
     }
+
+    /// The last step brought up controls beside what was there, as a menu does. Some of them are only there while the
+    /// pointer is over them. A page or a window that took the place of another does not need it. A menu that took the place
+    /// of the menu before it does, and what an unfinished reading leaves out may still be there.
+    var broughtMore: Bool {
+        guard let before, let nowDigest, ScreenChange.isSameWindow(before, nowDigest),
+              !ScreenChange.between(before, nowDigest, ignoring: moving).appeared.isEmpty else { return false }
+        let old = pressedInMenu ? before : underMenus ?? before
+        return nowDigest.isPartial || ScreenChange.between(old, nowDigest, ignoring: moving).gone.count < ScreenChange.manyGone
+    }
+
+    /// What was pressed had come with the menu. What takes the menu's place then is no other menu, but what was chosen in it.
+    private var pressedInMenu: Bool {
+        guard let pressed, let underMenus else { return false }
+        return !underMenus.items.contains { $0.role == pressed.role && $0.title == pressed.title } && !underMenus.otherNames.contains("\(pressed.role)\u{1F}\(pressed.title)")
+    }
+
+    /// To be called before `before` moves on to the next step or look.
+    private func noteMenus() { if hasActed { underMenus = broughtMore ? underMenus ?? before : nil } }
 
     /// The screen now, for what a name means on it.
     var changed: ChangedScreen? { now.map(changed) }
@@ -246,6 +272,7 @@ final class ScreenWatch {
         if asksInDialog { askedFor.formUnion(newPopups.filter { before?.popups.contains($0) != true }.map(\.name)) }
         asksInDialog = false
         opened = if self.byPress, let pressed = self.pressed, let before, let nowDigest, ScreenChange.between(before, nowDigest, ignoring: moving).bringsAnything { (pressed, before) } else { nil }
+        noteMenus()
         (before, beforeAt) = (nowDigest, nowAt)
         let item = pressed.flatMap { control in nowDigest?.items.first { $0.role == control.role && $0.title == control.title && PressTargetPolicy.samePlace($0.frame, control.frame) } }
         answer = nowDigest.map { StepAnswer(before: $0, pressed: item) }
