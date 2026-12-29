@@ -119,6 +119,57 @@ public sealed class HudOverlayManager : IDisposable
         RunOnUi(RefreshDrawingsAndReplyCore);
     }
 
+    /// <summary>
+    /// Temporarily hides the reply card when a point Benson is about to test or click lies under it. Screenshots leave
+    /// Benson's overlays out, so the model aims at what is beneath the card; without this the hit test (and the click)
+    /// lands on Benson's own window and every step there is refused as "Benson's own window".
+    /// </summary>
+    public async Task<T> WithReplyDodgeAsync<T>(PointD globalPoint, Func<Task<T>> action)
+    {
+        if (_disposed) return await action().ConfigureAwait(false);
+        bool hidden = false;
+        RectD frame = default;
+        try
+        {
+            (hidden, frame) = await _dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || !_replyWindow.IsVisible) return (false, default(RectD));
+                RectD bounds = WpfHelpers.GetWindowPhysicalBounds(_replyWindow);
+                if (!bounds.Contains(globalPoint)) return (false, default(RectD));
+                _replyWindow.Hide();
+                return (true, bounds);
+            });
+        }
+        catch
+        {
+            hidden = false;
+        }
+        if (!hidden) return await action().ConfigureAwait(false);
+        try
+        {
+            await Task.Delay(25).ConfigureAwait(false);
+            return await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!_disposed && !_dispatcher.HasShutdownStarted && !_dispatcher.HasShutdownFinished)
+            {
+                try
+                {
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        if (_disposed || _replyWindow.IsVisible || string.IsNullOrWhiteSpace(_appState.ReplyText)) return;
+                        WpfHelpers.SetWindowPhysicalBounds(_replyWindow, frame);
+                        _replyWindow.Show();
+                        _replyWindow.Topmost = true;
+                        WpfHelpers.SetStealthExcludeFromCapture(_replyWindow, _appState.StealthOnScreenShare);
+                    });
+                }
+                catch { }
+            }
+        }
+    }
+
     public void RefreshCursor()
     {
         RunOnUi(RefreshCursorCore);

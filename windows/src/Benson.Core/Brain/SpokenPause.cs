@@ -30,7 +30,9 @@ public static class SpokenPause
 
     /// <summary>Goes with the second request, when nothing more was said.</summary>
     public const string SaidAllNote =
-        "(The user has stopped speaking: this is all they said. Do it, or ask for the part that is missing.)";
+        "(The user has stopped speaking: this is all they said, and it may have stopped mid-sentence. " +
+        "If the command is complete, do it. If it stops mid-sentence or lacks something only they can give, ask for it. " +
+        "Never send, submit, pay, delete or close anything when the request looks cut off: leave any typed message unsent in its box and tell them it is ready.)";
 
     /// <summary>What was heard right after the command, when it was not clear that the user said it.</summary>
     public static string HeardAfterNote(string words)

@@ -6,14 +6,14 @@ namespace Benson.Core.Accessibility;
 /// <summary>What the model hears of a window that has more controls than fit in its list.</summary>
 public static class ControlList
 {
-    /// <summary>So many controls get a line of their own: what it is, what it holds and where it is. Kept lean: each line is prompt tokens on every step.</summary>
-    public const int Lines = 90;
+    /// <summary>So many controls get a line of their own: what it is, what it holds and where it is.</summary>
+    public const int Lines = 120;
 
     /// <summary>So many controls are read, and a step can press each of them by its name.</summary>
     public const int Most = 500;
 
-    private const int MostNames = 150;
-    private const int LongestName = 44;
+    private const int MostNames = 250;
+    private const int LongestName = 60;
 
     /// <summary>
     /// An open menu stays, because it is what the next step is about. So does what can be written in or chosen from: in a

@@ -2,12 +2,10 @@
 
 | component | licence | commercial use |
 |---|---|---|
-| model weights (model/model.onnx): OneJev1.6-0.8B text decoder and output-head letter rows, projections stored as int8 and embedding as fp16, otherwise unchanged | Apache-2.0 (OmniJev/OneJev1.6-0.8B; OmniJev Team) | yes |
+| model weights: OmniJev/OneJev1.6-0.8B (official checkpoint, downloaded from Hugging Face) | Apache-2.0 (OmniJev Team) | yes |
 | base model of OneJev1.6-0.8B: Qwen/Qwen3.5-0.8B | Apache-2.0 | yes |
-| model/tokenizer.json (copied from OneJev1.6-0.8B) | Apache-2.0 | yes |
-| prompt and readout in onejev_onnx.py (ported from flide_onejev 0.1.7, OmniJev/Flide) | Apache-2.0 | yes |
-| onejev_onnx.py, example.py (Altertable) | Apache-2.0 | yes |
-| Decision Index kit (scores quoted from its public board; not redistributed) | see the kit's repository | n/a |
+| prompt template, slot labels and readout in onejev_prompt.py / server.py (ported from Flide's flide_onejev, OmniJev/Flide) | Apache-2.0 | yes |
 
-Runtime dependencies: onnxruntime (MIT), tokenizers (Apache-2.0), numpy (BSD-3-Clause).
-See NOTICE for attribution.
+Runtime dependencies: PyTorch (BSD-3-Clause), torchvision (BSD-3-Clause), Transformers (Apache-2.0),
+Accelerate (Apache-2.0), huggingface_hub (Apache-2.0), safetensors (Apache-2.0), tokenizers (Apache-2.0),
+Pillow (MIT-CMU), NumPy (BSD-3-Clause). See NOTICE for attribution.

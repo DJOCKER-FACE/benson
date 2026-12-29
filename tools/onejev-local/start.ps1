@@ -1,8 +1,9 @@
 # Starts the local OneJev1.6-0.8B decision server by hand (Benson starts and stops it by itself when
 # Settings -> Helper model -> OneJev (local) is selected; this script is for testing or for another client).
 #
-# First run creates the shared runtime venv, installs onnxruntime/tokenizers/numpy and downloads the ~1 GB model
-# into %LOCALAPPDATA%\Benson\Models\OneJev - the same places the Benson app uses, so nothing is duplicated.
+# Runs the OFFICIAL OmniJev/OneJev1.6-0.8B checkpoint (full multimodal model, ~1.7 GB, BF16) on the CPU through
+# Transformers. First run creates the shared runtime venv, installs torch/transformers and downloads the model into
+# %LOCALAPPDATA%\Benson\Models\OneJev\OneJev1.6-0.8B - the same places the Benson app uses.
 #
 #   .\start.ps1                 # http://127.0.0.1:8000/v1/systemone
 #   .\start.ps1 -Port 8010
@@ -20,7 +21,7 @@ Set-Location $Here
 $LocalAppData = [Environment]::GetFolderPath("LocalApplicationData")
 $RuntimeRoot = Join-Path $LocalAppData "Benson\Runtime\onejev"
 $Venv = Join-Path $RuntimeRoot "venv"
-$ModelDir = Join-Path $LocalAppData "Benson\Models\OneJev"
+$ModelDir = Join-Path $LocalAppData "Benson\Models\OneJev\OneJev1.6-0.8B"
 $Python = Join-Path $Venv "Scripts\python.exe"
 
 if (-not (Test-Path $Python)) {
@@ -41,9 +42,9 @@ if (-not (Test-Path $Python)) {
     }
 }
 
-$ModelOnnx = Join-Path $ModelDir "model.onnx"
-if (-not $SkipDownload -and -not (Test-Path $ModelOnnx)) {
-    Write-Host "Downloading the OneJev1.6-0.8B ONNX int8 model (~1 GB) into $ModelDir..." -ForegroundColor Cyan
+$Weight = Join-Path $ModelDir "model.safetensors"
+if (-not $SkipDownload -and -not (Test-Path $Weight)) {
+    Write-Host "Downloading the official OmniJev/OneJev1.6-0.8B model (~1.7 GB) into $ModelDir..." -ForegroundColor Cyan
     & $Python (Join-Path $Here "download_model.py") --model-dir $ModelDir
 }
 

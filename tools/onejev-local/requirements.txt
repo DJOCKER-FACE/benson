@@ -1,3 +1,8 @@
-onnxruntime>=1.31
-tokenizers>=0.20,<1.0
-numpy>=1.26
+torch>=2.14
+torchvision
+transformers>=5.0
+accelerate
+pillow
+safetensors
+huggingface_hub
+numpy

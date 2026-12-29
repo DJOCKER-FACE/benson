@@ -1017,7 +1017,7 @@ public static class VoiceEndpointPolicy
         "and", "or", "but", "so", "because", "cause", "then", "plus", "also", "than", "as",
         "the", "a", "an", "my", "your", "our", "their", "its", "his", "her",
         // "to", "for", "with", "from", "about" are left out: "which folder does this belong to" ends there.
-        "of", "into", "onto", "at",
+        "of", "into", "onto", "at", "be",
         "if", "when", "while", "which", "who", "whose",
         "um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "well"
     };
@@ -1028,6 +1028,8 @@ public static class VoiceEndpointPolicy
         "i mean", "no wait", "or rather", "and then", "so that", "in order", "as well as", "such as",
         "going to", "gonna", "want to", "wanna", "need to", "have to", "has to", "had to", "trying to",
         "able to", "supposed to", "used to", "about to", "make sure", "kind of", "sort of", "a couple of",
+        "to be", "need to be", "needs to be", "have to be", "has to be", "supposed to be", "going to be",
+        "want to be", "will be", "can be", "should be", "would be", "must be", "could be",
         "a lot of", "one of", "some of", "all of", "part of", "because of", "instead of", "in front of", "next to"
     ];
 

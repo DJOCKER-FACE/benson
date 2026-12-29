@@ -258,6 +258,8 @@ public sealed class WholeCommandTests
     [TestCase("send a message to my", true)]
     [TestCase("click the", true)]
     [TestCase("open youtube and", true)]
+    [TestCase("write the review and it needs to be", true)]
+    [TestCase("I need you to make it", false)]
     [TestCase("search for flights to Lisbon", false)]
     [TestCase("say no", false)]
     [TestCase("what does it mean", false)]

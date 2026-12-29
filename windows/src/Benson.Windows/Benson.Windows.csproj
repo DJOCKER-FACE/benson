@@ -102,8 +102,8 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
-    <Content Include="../../../tools/onejev-local/onejev_onnx.py">
-      <Link>Resources/OneJev/onejev_onnx.py</Link>
+    <Content Include="../../../tools/onejev-local/onejev_prompt.py">
+      <Link>Resources/OneJev/onejev_prompt.py</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <ExcludeFromSingleFile>true</ExcludeFromSingleFile>

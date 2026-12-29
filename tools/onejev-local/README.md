@@ -1,7 +1,8 @@
 # Local OneJev helper for Benson
 
-Runs the text part of [OneJev1.6-0.8B](https://huggingface.co/OmniJev/OneJev1.6-0.8B) on this computer and serves
-the System One API that Benson's helper model uses (`POST /v1/systemone`).
+Runs the **official [OmniJev/OneJev1.6-0.8B](https://huggingface.co/OmniJev/OneJev1.6-0.8B)** checkpoint on this
+computer (full multimodal model, ~1.7 GB safetensors, BF16) and serves the System One API that Benson's helper
+model uses (`POST /v1/systemone`).
 
 Benson uses the helper model for:
 
@@ -10,36 +11,34 @@ Benson uses the helper model for:
 - screening web page text for prompt injection,
 - picking the right accessibility element or button.
 
+## What runs here
+
+- **The real model:** `AutoModelForMultimodalLM` / `AutoProcessor` from Hugging Face Transformers load
+  `OmniJev/OneJev1.6-0.8B` unchanged from `%LOCALAPPDATA%\Benson\Models\OneJev\OneJev1.6-0.8B` (model.safetensors,
+  config, tokenizer, chat template). Nothing is re-exported or quantized; the vision tower is included.
+- **Same prompts as training:** `onejev_prompt.py` is a port of Flide's `flide_onejev` prompt/format code
+  (Apache-2.0): `onejev-labels-v2` template, A..Z plus two-letter answer slots (256 slots), `noul`, `choice`, and
+  `score` answers read from the output head's logits at the last prompt token, temperature 1.0 (or
+  `calibration.json` if one is placed beside the weights).
+- **Images:** `media` items as data URLs referenced with `<image:N>` in the state are passed through the model's
+  own Qwen3.5 image processor. Videos are not handled by this small server. `box` questions are not part of this
+  model's Flide format and get a `found: false` placeholder (Benson falls back to its normal UIA/OCR lookup).
+- **CPU:** PyTorch runs on the CPU (BF16); no GPU is needed. On the reference 8-core Ryzen 9 8945HS one question
+  of ~200 tokens takes about 0.5 s and two batched questions about 1.0 s; the model loads in ~2 s.
+
 ## Benson runs it for you
 
 Choose **Settings → Helper model → OneJev (local)**. Nothing needs to be running beforehand:
 
-- **Started with your session:** when a session wakes (you say Benson's name or press the talk key) and the OneJev
-  helper is selected, Benson launches this server as its own hidden child process in the background, so the first
-  check is already fast. It can also start on the first helper request if the session was already awake. It is never
-  a separate service you have to keep open.
-- **Idle = no model in RAM:** after 60 seconds without a helper request the server unloads the ONNX model and gives
-  back its ~1.2 GB (the next request reloads it in about a second). When the session ends ("sleep" or the open-mic
-  window runs out) or Benson quits, Benson stops the server process completely; a 10-minute idle exit is the safety
-  net if Benson is ever killed without cleaning up.
-- **One copy of everything:** the model lives in `%LOCALAPPDATA%\Benson\Models\OneJev` and the Python environment
-  in `%LOCALAPPDATA%\Benson\Runtime\onejev\venv`. The scripts are bundled with the app under `Resources\OneJev`.
-  If the environment or model is missing (first run on a new PC), Benson creates/downloads it once.
-
-## Speed and memory
-
-- The ONNX session uses all available fusions, no memory pattern buffer, one inter-op thread and three quarters of
-  the logical CPUs (12 threads on an 8-core/16-thread Ryzen), which measured about 15% faster than defaults.
-- Request answers are cached for 5 minutes (up to 128 entries, keyed by a SHA-256 of the request), so repeated page
-  text, the same UI element list or the same transcript returns instantly.
-- Name checks ask only the one question they need (yes/no "addressed to Benson" instead of both), halving their
-  tokens and latency.
-- Open-mic triage asks the second ("wants to sleep") question only when the words sound like a stop/sleep request,
-  or when the first answer says the speech probably is not addressed to Benson. Ordinary commands run one question
-  instead of two, roughly halving latency; side chatter is still checked with both before it is ignored.
-
-On the reference 8-core Ryzen 9 8945HS this gives about 0.22 s for a name check and 0.23–0.48 s for triage, instead
-of 0.5–0.85 s before.
+- **Started with your session:** when a session wakes, Benson launches this server as a hidden child process on
+  the URL saved in Settings (default `http://127.0.0.1:8000/v1/systemone`).
+- **Idle = no model in RAM:** after 60 s without a helper request the model is unloaded from memory and reloaded
+  on the next request (~2 s). When the session ends ("sleep") or Benson quits, the server process is stopped; a
+  10-minute idle exit is the safety net.
+- **One copy of everything:** the official model lives in
+  `%LOCALAPPDATA%\Benson\Models\OneJev\OneJev1.6-0.8B`, the Python environment in
+  `%LOCALAPPDATA%\Benson\Runtime\onejev\venv`; scripts ship under `Resources\OneJev`. If missing on a new PC,
+  Benson creates/downloads them once (~1.7 GB model, torch + transformers).
 
 ## Manual start (optional)
 
@@ -48,34 +47,18 @@ cd tools\onejev-local
 .\start.ps1
 ```
 
-Uses the same shared runtime folder and model as the app. The first run on a machine without them creates the venv,
-installs `onnxruntime`, `tokenizers` and `numpy`, and downloads the
-[int8 ONNX text-decoder export](https://huggingface.co/altertable-ai/onejev1.6-0.8b-onnx-int8) (~1 GB).
-
-This bridge runs on the CPU and answers `noul` (yes/no) and `choice` questions. It does **not** read images, so
-button grounding by a picture is skipped and Benson falls back to its normal accessibility / OCR lookup. On a
-machine with a supported GPU, you can instead serve the full multimodal model with
-[Flide](https://github.com/OmniJev/Flide):
-
-```bash
-uv venv -p 3.12 && source .venv/bin/activate
-uv pip install flide torchvision
-flide serve --model OmniJev/OneJev1.6-0.8B --host 127.0.0.1 --port 8000
-```
-
-Point Benson's helper Server URL at that `/v1/systemone` address. Flide adds `box` (visual grounding) and
-image/video questions. Benson only auto-starts its own bridge for a `127.0.0.1` / `localhost` URL; an external
-server is never stopped by Benson.
+Uses the same shared runtime folder and model as the app; first run installs torch/transformers and downloads the
+official model (~1.7 GB).
 
 ## Files
 
 | file | what it is |
 | --- | --- |
-| `server.py` | the small `/v1/systemone` HTTP bridge with answer cache and idle exit |
-| `onejev_onnx.py` | OneJev's prompt and readout, from the ONNX export package (Apache-2.0), with tuned ONNX Runtime options |
-| `download_model.py` | downloads `model.onnx` and `tokenizer.json` from Hugging Face into `%LOCALAPPDATA%\Benson\Models\OneJev` |
-| `start.ps1` | manual Windows launcher: creates the runtime venv, installs, downloads, serves |
-| `NOTICE`, `LICENSES.md`, `LICENSE` | attribution and licences of the model and export |
+| `server.py` | `/v1/systemone` HTTP bridge with answer cache, idle model unload/exit |
+| `onejev_prompt.py` | OneJev prompt rendering and slot readout (port of Flide's `flide_onejev`, Apache-2.0) |
+| `download_model.py` | downloads `OmniJev/OneJev1.6-0.8B` into `%LOCALAPPDATA%\Benson\Models\OneJev\OneJev1.6-0.8B` |
+| `start.ps1` | manual Windows launcher |
+| `NOTICE`, `LICENSES.md`, `LICENSE` | attribution and licences |
 
 ## API
 
@@ -89,6 +72,6 @@ curl http://127.0.0.1:8000/v1/systemone -H "Content-Type: application/json" -d '
 }'
 ```
 
-`GET /health` and `GET /v1/models` are there too. `--idle-unload SECONDS` unloads the model after that long without
-a request (reloaded on the next one); `--idle-exit SECONDS` makes the server exit; `--threads N` overrides the CPU
-thread count.
+With an image: put `"photo": "<image:1>"` in the state and
+`"media": [{"type": "image", "data": "data:image/jpeg;base64,..."}]` in the request.
+`GET /health` and `GET /v1/models` are there too.

@@ -17,10 +17,12 @@ namespace Benson.Windows.Audio;
 /// </summary>
 public sealed class LocalJevServerHost : IDisposable
 {
-    /// <summary>After this long without a helper request the server unloads the model (frees ~1.2 GB) and reloads it on demand.</summary>
+    /// <summary>After this long without a helper request the server unloads the model (frees ~1.6 GB) and reloads it on demand.</summary>
     public const int IdleUnloadSeconds = 60;
-    /// <summary>Safety net if Benson is killed without cleaning up: the sidecar exits by itself after this long idle.</summary>
-    public const int IdleExitSeconds = 600;
+    /// <summary>After this long idle the sidecar process exits by itself (frees the PyTorch runtime too); Benson starts it again when needed.</summary>
+    public const int IdleExitSeconds = 300;
+    /// <summary>How long a helper request waits for a server that is still starting; after that the request fails fast and Benson falls back for that check.</summary>
+    private const int RequestWaitMs = 2500;
     private const string ServerFileName = "server.py";
 
     private static readonly HttpClient HealthClient = new(new SocketsHttpHandler
@@ -39,6 +41,7 @@ public sealed class LocalJevServerHost : IDisposable
     private int _startedPort;
     private DateTime _lastHealthCheckUtc = DateTime.MinValue;
     private bool _externalHealthy;
+    private bool _ownedReady;
     private bool _disposed;
 
     public LocalJevServerHost(Action<string>? log = null)
@@ -46,11 +49,11 @@ public sealed class LocalJevServerHost : IDisposable
         _log = log ?? (_ => { });
     }
 
-    /// <summary>The bridge scripts bundled with the app (server.py, onejev_onnx.py, download_model.py, requirements.txt).</summary>
+    /// <summary>The bridge scripts bundled with the app (server.py, onejev_prompt.py, download_model.py, requirements.txt).</summary>
     public static string ResourcesDirectory => Path.Combine(AppContext.BaseDirectory, "Resources", "OneJev");
 
-    /// <summary>The shared OneJev model folder (also used by tools/onejev-local/start.ps1).</summary>
-    public static string ModelDirectory => Path.Combine(BensonPaths.DataDirectory, "Models", "OneJev");
+    /// <summary>The shared official OmniJev/OneJev1.6-0.8B model folder (also used by tools/onejev-local/start.ps1).</summary>
+    public static string ModelDirectory => Path.Combine(BensonPaths.DataDirectory, "Models", "OneJev", "OneJev1.6-0.8B");
 
     /// <summary>The shared Python environment for the bridge (also used by tools/onejev-local/start.ps1).</summary>
     public static string VenvDirectory => Path.Combine(BensonPaths.DataDirectory, "Runtime", "onejev", "venv");
@@ -75,12 +78,16 @@ public sealed class LocalJevServerHost : IDisposable
 
         lock (_processLock)
         {
-            if (_process is { HasExited: false } && _startedPort == port) return;
+            if (_process is { HasExited: false } && _startedPort == port && _ownedReady) return;
         }
         if (_externalHealthy && DateTime.UtcNow - _lastHealthCheckUtc < TimeSpan.FromSeconds(2)) return;
 
         if (await IsHealthyAsync(port, ct).ConfigureAwait(false))
         {
+            lock (_processLock)
+            {
+                if (_process is { HasExited: false } && _startedPort == port) _ownedReady = true;
+            }
             _externalHealthy = true;
             _lastHealthCheckUtc = DateTime.UtcNow;
             return;
@@ -98,9 +105,19 @@ public sealed class LocalJevServerHost : IDisposable
         try
         {
             if (_disposed) return;
+            bool alive;
             lock (_processLock)
             {
-                if (_process is { HasExited: false } && _startedPort == port) return;
+                alive = _process is { HasExited: false } && _startedPort == port;
+            }
+            if (alive)
+            {
+                // Still starting (first load of the official model takes a few seconds). Wait a little, never long.
+                if (await WaitHealthyAsync(port, RequestWaitMs, ct).ConfigureAwait(false))
+                {
+                    lock (_processLock) _ownedReady = true;
+                }
+                return;
             }
             if (await IsHealthyAsync(port, ct).ConfigureAwait(false))
             {
@@ -115,6 +132,43 @@ public sealed class LocalJevServerHost : IDisposable
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Called when a session wakes or the app starts: makes sure the sidecar exists and asks it to load the model
+    /// now, in the background, so the first helper check does not wait for it.
+    /// </summary>
+    public async Task WarmupAsync(Uri endpoint, CancellationToken ct = default)
+    {
+        if (_disposed || !TryGetLocalPort(endpoint, out int port)) return;
+        try
+        {
+            await EnsureRunningAsync(endpoint, ct).ConfigureAwait(false);
+            if (await IsHealthyAsync(port, ct).ConfigureAwait(false))
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(40));
+                using var resp = await HealthClient.GetAsync($"http://127.0.0.1:{port}/warmup", timeout.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+        }
+    }
+
+    private static async Task<bool> WaitHealthyAsync(int port, int waitMs, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < waitMs)
+        {
+            if (await IsHealthyAsync(port, ct).ConfigureAwait(false)) return true;
+            try { await Task.Delay(120, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return false; }
+        }
+        return await IsHealthyAsync(port, ct).ConfigureAwait(false);
     }
 
     private static bool TryGetLocalPort(Uri endpoint, out int port)
@@ -211,10 +265,11 @@ public sealed class LocalJevServerHost : IDisposable
         {
             _process = proc;
             _startedPort = port;
+            _ownedReady = false;
         }
 
         var waited = Stopwatch.StartNew();
-        while (waited.Elapsed < TimeSpan.FromSeconds(60))
+        while (waited.ElapsedMilliseconds < RequestWaitMs)
         {
             ct.ThrowIfCancellationRequested();
             if (proc.HasExited)
@@ -224,20 +279,47 @@ public sealed class LocalJevServerHost : IDisposable
                 _log($"OneJev local: the helper server stopped while starting (exit {proc.ExitCode}){(detail.Length > 0 ? ": " + detail.Replace('\n', ' ') : ".")}");
                 lock (_processLock)
                 {
-                    if (ReferenceEquals(_process, proc)) _process = null;
+                    if (ReferenceEquals(_process, proc)) { _process = null; _ownedReady = false; }
                 }
                 proc.Dispose();
                 return;
             }
             if (await IsHealthyAsync(port, ct).ConfigureAwait(false))
             {
+                lock (_processLock)
+                {
+                    if (ReferenceEquals(_process, proc)) _ownedReady = true;
+                }
                 _log($"OneJev local: helper server ready on 127.0.0.1:{port} ({threads} threads; unloads its model after {IdleUnloadSeconds}s idle).");
                 return;
             }
             await Task.Delay(120, ct).ConfigureAwait(false);
         }
-        _log("OneJev local: the helper server did not answer in time.");
-        StopOwned();
+        // The official model takes several seconds to import and load on the CPU. Let it finish in the background:
+        // this helper request (if any) falls back for this one check, and the next one finds the server ready.
+        if (!proc.HasExited)
+        {
+            _log($"OneJev local: helper server still starting on 127.0.0.1:{port} (it will be ready in a few seconds).");
+            _ = Task.Run(async () =>
+            {
+                for (int i = 0; i < 400 && !_disposed; i++)
+                {
+                    try { await Task.Delay(300).ConfigureAwait(false); } catch { return; }
+                    if (proc.HasExited) return;
+                    if (await IsHealthyAsync(port, CancellationToken.None).ConfigureAwait(false))
+                    {
+                        bool ours;
+                        lock (_processLock)
+                        {
+                            ours = ReferenceEquals(_process, proc);
+                            if (ours) _ownedReady = true;
+                        }
+                        if (ours) _log($"OneJev local: helper server ready on 127.0.0.1:{port} ({threads} threads; unloads its model after {IdleUnloadSeconds}s idle).");
+                        return;
+                    }
+                }
+            });
+        }
     }
 
     private async Task<string?> EnsureEnvironmentAsync(CancellationToken ct)
@@ -256,14 +338,14 @@ public sealed class LocalJevServerHost : IDisposable
             if (!await CreateVenvAsync(resources, python, ct).ConfigureAwait(false)) return null;
         }
 
-        string modelOnnx = Path.Combine(ModelDirectory, "model.onnx");
-        string tokenizer = Path.Combine(ModelDirectory, "tokenizer.json");
-        if (!File.Exists(modelOnnx) || !File.Exists(tokenizer))
+        string weights = Path.Combine(ModelDirectory, "model.safetensors");
+        string config = Path.Combine(ModelDirectory, "config.json");
+        if (!File.Exists(weights) || !File.Exists(config))
         {
-            _log("OneJev local: downloading the OneJev1.6-0.8B model (~1 GB, first run only)\u2026");
+            _log("OneJev local: downloading the official OmniJev/OneJev1.6-0.8B model (~1.7 GB, first run only)\u2026");
             Directory.CreateDirectory(ModelDirectory);
             var (code, output) = await RunToolAsync(python, [Path.Combine(resources, "download_model.py"), "--model-dir", ModelDirectory], ct).ConfigureAwait(false);
-            if (code != 0 || !File.Exists(modelOnnx) || !File.Exists(tokenizer))
+            if (code != 0 || !File.Exists(weights) || !File.Exists(config))
             {
                 _log("OneJev local: model download failed" + Tail(output));
                 return null;
@@ -411,6 +493,7 @@ public sealed class LocalJevServerHost : IDisposable
             proc = _process;
             _process = null;
             _startedPort = 0;
+            _ownedReady = false;
         }
         if (proc is null) return;
         try

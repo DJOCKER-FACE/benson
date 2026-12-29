@@ -157,8 +157,7 @@ public class ControlTreeTests
         ControlReading With(int buttons) => ControlTree.Read(Window([
             .. Enumerable.Range(0, buttons).Select(i => Button($"B{i}", 10 + i % 10 * 90, 40 + i / 10 * 20)),
             .. Enumerable.Range(0, 30).Select(i => N(UiaType.Text, $"Line {i}", 10 + i % 10 * 90, 640 + i / 10 * 16))]), ControlList.Most, Screen);
-        int buttons = Math.Max(1, ControlList.Lines - 2);
-        Assert.That(Titles(With(buttons)).Count(t => t.StartsWith("Line")), Is.EqualTo(ControlList.Lines - buttons));
+        Assert.That(Titles(With(100)).Count(t => t.StartsWith("Line")), Is.EqualTo(ControlList.Lines - 100));
         Assert.That(Titles(With(200)), Is.EqualTo(Enumerable.Range(0, 200).Select(i => $"B{i}")), "every control is read, however many there are");
     }
 

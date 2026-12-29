@@ -397,6 +397,9 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         try { _input.StartHardwareMonitor(); }
         catch (Exception ex) { _state.AppendLog($"Hardware monitor error: {ex.Message}"); }
 
+        // Start loading the local OneJev helper in the background now, so the first session's checks are fast.
+        PrewarmLocalJevServer();
+
         // Smart speech detection (Silero) is always on.
         _silero.SetEnabled(true);
         try { _silero.WarmLoadIfCached(); } catch { }
@@ -984,16 +987,13 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                     RefreshSensitiveSites(force: true);
                     PrewarmLocalJevServer();
                 }
-                else
-                {
-                    // Session ended ("sleep" or the open-mic window ran out): do not keep the helper sidecar in RAM.
-                    _localJev.StopOwnedServer();
-                }
+                // On sleep the sidecar stays alive but unloads the model after 60 s idle (and exits after 5 min), so
+                // waking again does not pay the Python/PyTorch startup cost.
                 break;
 
             case nameof(AppState.HelperModel):
             case nameof(AppState.LocalJevEndpoint):
-                if (_state.IsSessionAwake) PrewarmLocalJevServer();
+                PrewarmLocalJevServer();
                 break;
 
             case nameof(AppState.ExcludedPrivacyApps):
@@ -1122,13 +1122,16 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         }
     }
 
-    /// <summary>Starts the local OneJev sidecar in the background as the session wakes, so the first check is fast.</summary>
+    /// <summary>
+    /// Starts the local OneJev sidecar in the background at launch and as a session wakes, and asks it to load the
+    /// model now, so the first helper check does not wait for Python/PyTorch or the weights.
+    /// </summary>
     private void PrewarmLocalJevServer()
     {
         if (!_state.UsesLocalJevHelper || _state.LocalJevAccess() is not { } access) return;
         _ = Task.Run(async () =>
         {
-            try { await _localJev.EnsureRunningAsync(access.Endpoint).ConfigureAwait(false); }
+            try { await _localJev.WarmupAsync(access.Endpoint).ConfigureAwait(false); }
             catch { }
         });
     }
@@ -1371,7 +1374,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
     public void RecordCommandHistory(string command) => _statusPill.RecordCommandHistory(command);
 
     public Task<T> WithStatusPillDodgeAsync<T>(PointD globalPoint, Func<Task<T>> action) =>
-        _statusPill.WithTemporaryDodgeAsync(globalPoint, action);
+        _statusPill.WithTemporaryDodgeAsync(globalPoint, () => _hud.WithReplyDodgeAsync(globalPoint, action));
 
     public void SyncStatusPillNow() => _statusPill.SyncNow();
 

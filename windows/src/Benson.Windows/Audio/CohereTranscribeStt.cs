@@ -113,6 +113,20 @@ public sealed class CohereTranscribeStt : IParakeetStt
             _loaded = true;
             _lastError = null;
             _log?.Invoke($"Cohere Transcribe loaded: {Path.GetFileName(path)} ({_session.Backend}, {threads} threads, $0 offline)");
+            // On Vulkan the first decode compiles the pipelines and can take several seconds. Do that now, while the
+            // session warms up (the user is still saying the wake word), so the first real command is not delayed.
+            try
+            {
+                await Task.Run(() => _session.Run(new float[8_000], ct), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (Exception ex)
+            {
+                LogErrorOnce("Cohere Transcribe warm-up failed: " + ex.Message, ex);
+            }
             return true;
         }
         catch (OperationCanceledException)
