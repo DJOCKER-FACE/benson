@@ -118,7 +118,7 @@ public sealed partial class JarvisOrchestrator
             route.IsLocal,
             ToolChoiceAuto: route.PrimaryClient is AnthropicClient ? true : null,
             SwitchedOff: SwitchedOffActions()), static _ => { }, limit.Token).ConfigureAwait(false);
-        _state.RecordUsage(reply.Usage.InputTokens, reply.Usage.CachedReadTokens, reply.Usage.OutputTokens, reply.Usage.EstimatedUsd);
+        RecordLlmUsage("card talk", string.IsNullOrEmpty(reply.ModelUsed) ? route.ModelId : reply.ModelUsed, reply.Usage, reply.LatencyMs);
         return CardTalk.MeaningOf(reply.Plan);
     }
 }

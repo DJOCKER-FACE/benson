@@ -262,8 +262,36 @@ public sealed class AppState : INotifyPropertyChanged
         _preferredSpeechLanguages = SpeechLanguagePlan.SystemPreferredLanguages();
         _parakeetModelChoice = ResolveParakeetModelChoice();
         _monthlyUsageStats = RollingUsageLedger.Aggregate(_settings.MonthlyUsageBuckets);
+        LoadRecentLogFromDisk();
         SensitiveSiteGuard.Shared.UpdateUserEntries(ExcludedEntries());
         RefreshSecretStatus();
+    }
+
+    /// <summary>How many lines the event log keeps (the log file holds the same window, across restarts).</summary>
+    private const int MaxRecentLogLines = 400;
+
+    /// <summary>
+    /// Carries the tail of the previous run's event log on, so a restart does not erase what was logged before it.
+    /// </summary>
+    private void LoadRecentLogFromDisk()
+    {
+        try
+        {
+            if (!File.Exists(_eventsLogPath)) return;
+            var lines = File.ReadAllLines(_eventsLogPath);
+            if (lines.Length == 0) return;
+            int from = Math.Max(0, lines.Length - MaxRecentLogLines);
+            lock (_logLock)
+            {
+                _recentLog.Clear();
+                for (int i = from; i < lines.Length; i++)
+                    if (!string.IsNullOrWhiteSpace(lines[i])) _recentLog.Add(lines[i].TrimStart('\uFEFF'));
+            }
+        }
+        catch
+        {
+            // An unreadable old log is no reason not to start.
+        }
     }
 
     public AppSettings SnapshotSettings() => _settings;
@@ -2048,7 +2076,7 @@ public sealed class AppState : INotifyPropertyChanged
         lock (_logLock)
         {
             _recentLog.Add(line);
-            if (_recentLog.Count > 80) _recentLog.RemoveRange(0, _recentLog.Count - 80);
+            if (_recentLog.Count > MaxRecentLogLines) _recentLog.RemoveRange(0, _recentLog.Count - MaxRecentLogLines);
             if (!_logFlushPending)
             {
                 _logFlushPending = true;

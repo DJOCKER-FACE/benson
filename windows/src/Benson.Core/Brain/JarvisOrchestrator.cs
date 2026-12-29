@@ -750,7 +750,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
                     openingNote: opening is null ? null : OpeningPagePolicy.Note(opening.Value),
                     pauseNote: SpokenPause.MayGoOnNote);
                 List<ConversationMessage> msgs;
-                lock (_lock) msgs = [.. _sessionMessages.Select(ActionJournal.WithoutPictures), new ConversationMessage(ConversationRole.User, turnText, imageBase64: b64, imageWidth: (int)frame.EncodedSize.Width, imageHeight: (int)frame.EncodedSize.Height)];
+                // Same history as the regular turn, pictures included, so a used draft leaves a prefix the next turns hit.
+                lock (_lock) msgs = [.. _sessionMessages.Select(m => m.Clone()), new ConversationMessage(ConversationRole.User, turnText, imageBase64: b64, imageWidth: (int)frame.EncodedSize.Width, imageHeight: (int)frame.EncodedSize.Height)];
                 bool draftWebSearch = route.IsDirectAnthropic && _state.EnableAnthropicWebSearch;
                 var payload = new LLMRequestPayload(
                     JarvisPrompts.Named(JarvisPrompts.SystemPrompt, AssistantName.Current),
@@ -935,7 +936,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
         var cts = new CancellationTokenSource();
         var taskToken = cts.Token;
         var run = new RunTracker(taskId) { Watched = watched };
-        double spentBefore = _state.UsageStats.TotalEstimatedUsd;
+        var usageAtStart = _state.UsageStats;
+        double spentBefore = usageAtStart.TotalEstimatedUsd;
         string? clipboard = _tools.ClipboardMark();
         if (!preserveTaintSkipHostSeed && SecondsSinceLastWord?.Invoke() is { } quiet) run.LastWordAt = DateTimeOffset.UtcNow.AddSeconds(-quiet);
         run.HeardAfter = Interlocked.Exchange(ref _heardAfter, null);
@@ -1053,6 +1055,16 @@ public sealed partial class JarvisOrchestrator : IDisposable
                     if (ReferenceEquals(_activeRun, run)) _activeRun = null;
                 }
                 _desk.Add(_state.UsageStats.TotalEstimatedUsd - spentBefore, run.StartedToWatch);
+                var usageNow = _state.UsageStats;
+                int taskUncached = usageNow.TotalInputTokens - usageAtStart.TotalInputTokens;
+                int taskCached = usageNow.TotalCachedReadTokens - usageAtStart.TotalCachedReadTokens;
+                int taskOut = usageNow.TotalOutputTokens - usageAtStart.TotalOutputTokens;
+                if (!run.WasSideTalk && (taskUncached > 0 || taskCached > 0 || taskOut > 0))
+                {
+                    int taskHit = taskUncached + taskCached > 0 ? (int)Math.Round(100.0 * taskCached / (taskUncached + taskCached)) : 0;
+                    _state.AppendLog(string.Create(CultureInfo.InvariantCulture,
+                        $"Task tokens: uncached={taskUncached} cached={taskCached} ({taskHit}% hit) out={taskOut} est=${usageNow.TotalEstimatedUsd - spentBefore:0.00000}"));
+                }
                 RaiseTaskFinished(taskId, command, run, taskToken.IsCancellationRequested);
                 // After a last look the user may be speaking again, and all of this has been done.
                 if (isCurrentTask && !hasRested) RestAfterWork();
@@ -1450,7 +1462,32 @@ public sealed partial class JarvisOrchestrator : IDisposable
     private void RecordGeminiUsage(int inputTokens)
     {
         _state.GeminiDecisionCallsCount++;
-        _state.RecordUsage(inputTokens, 0, 0, GeminiDecisionClient.EstimatedCostUsd(inputTokens));
+        double usd = GeminiDecisionClient.EstimatedCostUsd(inputTokens);
+        _state.AppendLog(string.Create(CultureInfo.InvariantCulture,
+            $"Helper[Google]: {inputTokens} tok, est ${usd:0.00000}"));
+        _state.RecordUsage(inputTokens, 0, 0, usd);
+    }
+
+    /// <summary>
+    /// Records what one model answer cost and writes one log line for it: model, uncached and cached input (with the
+    /// cache-hit share), output, latency and estimated cost. DeepSeek bills a cache hit about fifty times cheaper
+    /// than a miss, so the hit share is the number to watch. <paramref name="paidFor"/> counts requests that were
+    /// dropped without being used: they were paid for too, and each was about as large as the one that was used.
+    /// </summary>
+    private void RecordLlmUsage(string what, string modelId, LLMTokenUsage usage, int latencyMs, int paidFor = 1)
+    {
+        int totalIn = usage.InputTokens + usage.CachedReadTokens;
+        int hitPercent = totalIn > 0 ? (int)Math.Round(100.0 * usage.CachedReadTokens / totalIn) : 0;
+        string tries = paidFor > 1 ? $" (+{paidFor - 1} dropped attempts counted)" : string.Empty;
+        _state.AppendLog(string.Create(CultureInfo.InvariantCulture,
+            $"LLM {what} [{modelId}]: uncached={usage.InputTokens} cached={usage.CachedReadTokens} ({hitPercent}% hit) out={usage.OutputTokens} est=${usage.EstimatedUsd:0.00000} {latencyMs} ms{tries}"));
+        _state.RecordUsage(usage.InputTokens * paidFor, usage.CachedReadTokens * paidFor, usage.OutputTokens, usage.EstimatedUsd * paidFor);
+    }
+
+    private static string ClipForLog(string? text, int max)
+    {
+        string flat = (text ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return flat.Length <= max ? flat : flat[..max] + "\u2026";
     }
 
     private void EnqueueSteeringNoteNow(string text)
@@ -2134,7 +2171,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
         lock (_lock)
         {
             webTaintedBefore = _sessionWebTainted;
-            foreach (var earlier in _sessionMessages) earlier.ClearImage();
+            // Earlier pictures stay in the history until it compacts (see ActionJournal.PruneAndCompact): removing
+            // them at the start of every command would change the request's prefix and throw away DeepSeek's cache.
         }
         var watch = new ScreenWatch(_ax, TakePrint, _state.ExcludedAppNameSet, () => ct.IsCancellationRequested || IsInterrupted, ownDrawing: _state.CursorOverlay.RecentAreas);
         var doneGate = new DoneGate();
@@ -2510,6 +2548,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
             ModelTier turnTier;
             var turnEffort = _state.ReasoningEffort;
             string turnModelId;
+            int promptMsgs = 0, promptPics = 0;
 
             var draft = matchingDraft;
             matchingDraft = null;
@@ -2550,6 +2589,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
                     {
                         if (_activeTaskId != taskId) throw new OperationCanceledException();
                         _sessionMessages.Add(new ConversationMessage(ConversationRole.User, draft.TurnText, imageBase64: draft.ImageBase64, imageWidth: (int?)activeFrame?.EncodedSize.Width, imageHeight: (int?)activeFrame?.EncodedSize.Height));
+                        promptMsgs = _sessionMessages.Count;
+                        promptPics = _sessionMessages.Count(m => m.HasImage);
                         SessionChangedLocked();
                     }
                     UpdateWebTaintFromDesktop(draft.Desktop);
@@ -2896,7 +2937,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
                         route.IsLocal,
                         ToolChoiceAuto: route.PrimaryClient is AnthropicClient ? true : null,
                         SwitchedOff: SwitchedOffActions()), static _ => { }, ct).ConfigureAwait(false);
-                    _state.RecordUsage(freshEyes.Usage.InputTokens, freshEyes.Usage.CachedReadTokens, freshEyes.Usage.OutputTokens, freshEyes.Usage.EstimatedUsd);
+                    RecordLlmUsage("fresh eyes", freshEyes.ModelUsed ?? turnModelId, freshEyes.Usage, freshEyes.LatencyMs);
                     // Only the plan counts. In `say` they mostly confirm that all is well: 89 of 192 times when it was.
                     string gap = (freshEyes.Plan.Outline ?? string.Empty).Trim();
                     Trace?.Invoke("second look", gap.Length == 0 ? "nothing is missing" : gap);
@@ -2926,6 +2967,8 @@ public sealed partial class JarvisOrchestrator : IDisposable
                     }
                     SessionChangedLocked();
                     messagesSnapshot = _sessionMessages.Select(m => m.Clone()).ToList();
+                    promptMsgs = messagesSnapshot.Count;
+                    promptPics = messagesSnapshot.Count(m => m.HasImage);
                 }
 
                 Trace?.Invoke("look", $"{Environment.TickCount64 - lookedAt} ms, {desktop.Nodes.Count} controls, {look.FurtherDown.Count} outside it, picture {attachedSize?.Width:0}x{attachedSize?.Height:0}{(closeUp is null ? string.Empty : $", close-up {closeUp.EncodedSize.Width:0}x{closeUp.EncodedSize.Height:0} of {closeUp.LogicalBounds.X:0},{closeUp.LogicalBounds.Y:0} {closeUp.LogicalBounds.Width:0}x{closeUp.LogicalBounds.Height:0}")}");
@@ -3160,8 +3203,18 @@ public sealed partial class JarvisOrchestrator : IDisposable
             }
 
             if (isAnswer) _state.LastLatencyMs = llmResult.LatencyMs;
-            if (isAnswer) _state.RecordUsage(llmResult.Usage.InputTokens * paidFor, llmResult.Usage.CachedReadTokens * paidFor, llmResult.Usage.OutputTokens, llmResult.Usage.EstimatedUsd * paidFor);
+            if (isAnswer)
+            {
+                string usedModel = string.IsNullOrEmpty(llmResult.ModelUsed) ? turnModelId : llmResult.ModelUsed;
+                RecordLlmUsage($"main turn {turn} ({promptMsgs} msgs, {promptPics} pics)", usedModel, llmResult.Usage, llmResult.LatencyMs, paidFor);
+            }
             var plan = pageUnseen ? OpeningPagePolicy.Runnable(llmResult.Plan) : llmResult.Plan;
+            if (isAnswer)
+            {
+                string stepsWords = string.Join("; ", plan.Actions.Select(StepStory.InWords));
+                _state.AppendLog(string.Create(CultureInfo.InvariantCulture,
+                    $"Turn {turn}/{turnLimit}: {(stepsWords.Length > 0 ? $"[{ClipForLog(stepsWords, 220)}]" : "[no steps]")}{(plan.Done ? " done" : "")}{(string.IsNullOrWhiteSpace(plan.Outline) ? "" : $" | plan: {ClipForLog(plan.Outline, 160)}")}{(string.IsNullOrWhiteSpace(plan.Say) ? "" : $" | say: {ClipForLog(plan.Say, 90)}")}"));
+            }
             Trace?.Invoke("reply", $"{string.Join("; ", plan.Actions.Select(StepStory.InWords))} | done: {plan.Done}, say: {plan.Say}, plan: {plan.Outline}");
 
             bool shouldHonorIgnore = IgnorePolicy.ShouldHonorIgnore(

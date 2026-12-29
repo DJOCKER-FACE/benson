@@ -129,6 +129,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         // The local OneJev helper runs as our hidden sidecar: started on demand, exits when idle, stopped with us.
         _localJev = new LocalJevServerHost(_state.AppendLog);
         JevClient.LocalServerStarter = _localJev.EnsureRunningAsync;
+        JevClient.CallLogger = _state.AppendLog;
 
         _guide = new GuideModeController(_state, _vision, _cues, this);
 
@@ -1573,7 +1574,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 _silero.Dispose();
         }
         catch { }
-        try { JevClient.LocalServerStarter = null; _localJev.Dispose(); } catch { }
+        try { JevClient.LocalServerStarter = null; JevClient.CallLogger = null; _localJev.Dispose(); } catch { }
         try { _parakeet.Dispose(); } catch { }
         try { _windowsSpeech.Dispose(); } catch { }
         try { _tts.Dispose(); } catch { }

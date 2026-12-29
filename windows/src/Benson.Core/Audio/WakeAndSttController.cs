@@ -3705,6 +3705,13 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         ResetPhaseToSleepingIfIdle();
     }
 
+    /// <summary>The heard words as one short line for the event log, so an ignored utterance can be checked later.</summary>
+    private static string LogExcerpt(string? text, int max = 140)
+    {
+        string flat = (text ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return flat.Length <= max ? flat : flat[..max] + "\u2026";
+    }
+
     /// <param name="beganAt">When the words began: a long sentence must not be too late because it took long to say.</param>
     /// <param name="isTheCaller">The voice is known to be the one that called.</param>
     private void DeliverSteeringNote(string note, bool fromOpenSession, SpokenAddress? address, double beganAt, bool isTheCaller)
@@ -3726,7 +3733,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             !isRest &&
             !OpenMicAddressee.AllowsSteering(note, sinceOwnCommand))
         {
-            _appState.AppendLog($"Mid-task: ignored speech not addressed to Benson (say \"{_appState.WakeWord}\" to steer)");
+            _appState.AppendLog($"Mid-task: ignored speech not addressed to Benson (say \"{_appState.WakeWord}\" to steer): \"{LogExcerpt(note)}\"");
             OpenMicHeardSideTalk();
             _brain?.VoiceHoldHeardNothingForBenson();
             return;
@@ -3775,7 +3782,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
             if (openSession &&
                 VoiceTurnPolicy.ShouldDropOpenMicCommand(text, filterEnabled: _appState.UseLocalAddresseeFilter, answerWindowOpen: isAnswer))
             {
-                _appState.AppendLog($"Open mic: ignored side conversation (say \"{_appState.WakeWord}\" to address Benson)");
+                _appState.AppendLog($"Open mic: ignored side conversation (say \"{_appState.WakeWord}\" to address Benson): \"{LogExcerpt(text)}\"");
                 OpenMicHeardSideTalk();
                 ResetPhaseToSleepingIfIdle();
                 return;

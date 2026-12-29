@@ -1570,6 +1570,7 @@ public static class OpenMicAddressee
             rest.StartsWith(o, StringComparison.Ordinal) || padded.StartsWith(o, StringComparison.Ordinal));
         if (isChatterOpener)
         {
+            if (CorrectsAssistantUnderstanding(rest)) return Verdict.Addressed;
             // "I want to open Safari" and "we need to close this tab" still carry a command.
             bool wantsAction = false;
             for (int offset = 1; offset < tokens.Count; offset++)
@@ -1667,6 +1668,36 @@ public static class OpenMicAddressee
         var asked = tokens.Skip(start).ToList();
         if (asked.Count < 4 || asked[0] is not ("what" or "why") || asked.IndexOf("you") != 2) return false;
         return asked.Skip(3).Any(word => word is "do" or "doing" or "done");
+    }
+
+    /// <summary>
+    /// Correcting what Benson just said or did: "you're talking about all of the chats, I'm talking only about this one",
+    /// "that's not what I asked". Said to Benson, not beside it, though it opens like chatter ("you're", "that's").
+    /// </summary>
+    private static bool CorrectsAssistantUnderstanding(string rest)
+    {
+        if (rest.StartsWith("you're talking about ", StringComparison.Ordinal)
+            || rest.StartsWith("you are talking about ", StringComparison.Ordinal)
+            || rest.StartsWith("you were talking about ", StringComparison.Ordinal)
+            || rest.StartsWith("you're not talking about ", StringComparison.Ordinal)
+            || rest.StartsWith("you are not talking about ", StringComparison.Ordinal)
+            || rest.StartsWith("you weren't talking about ", StringComparison.Ordinal)
+            || rest.StartsWith("you misunderstood", StringComparison.Ordinal)
+            || rest.StartsWith("you got that wrong", StringComparison.Ordinal)
+            || rest.StartsWith("you heard me wrong", StringComparison.Ordinal)
+            || rest.StartsWith("that's not what i ", StringComparison.Ordinal)
+            || rest.StartsWith("that is not what i ", StringComparison.Ordinal)
+            || rest.StartsWith("this is not what i ", StringComparison.Ordinal)
+            || rest.StartsWith("this isn't what i ", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        string padded = " " + rest;
+        return padded.Contains(" i'm talking only about ", StringComparison.Ordinal)
+            || padded.Contains(" i am talking only about ", StringComparison.Ordinal)
+            || padded.Contains(" not what i asked", StringComparison.Ordinal)
+            || padded.Contains(" not what i meant", StringComparison.Ordinal);
     }
 
     private static bool IsCorrectionLeadIn(string token) =>

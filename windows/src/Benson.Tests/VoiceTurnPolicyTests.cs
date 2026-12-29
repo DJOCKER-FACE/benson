@@ -339,6 +339,17 @@ public sealed class VoiceTurnPolicyTests
         Assert.That(OpenMicAddressee.AllowsSteering("the weather looks nice today outside", _english), Is.False);
         Assert.That(OpenMicAddressee.AllowsSteering("did you feed the dog", _english), Is.False);
 
+        // Corrections to what Benson just said or did address Benson, though they open like chatter ("you're", "that's").
+        const string selectedChat = "Okay, you're talking about all of the chats. I'm talking only about the actively selected one.";
+        Assert.That(OpenMicAddressee.Assess(selectedChat, _english), Is.EqualTo(OpenMicAddressee.Verdict.Addressed));
+        Assert.That(OpenMicAddressee.AllowsSteering(selectedChat, _english), Is.True);
+        Assert.That(VoiceTurnPolicy.ShouldDropOpenMicCommand(selectedChat, filterEnabled: true, answerWindowOpen: false, lexicon: _english), Is.False);
+        Assert.That(OpenMicAddressee.Assess("That's not what I asked, I meant the third one.", _english), Is.EqualTo(OpenMicAddressee.Verdict.Addressed));
+        Assert.That(OpenMicAddressee.AllowsSteering("you misunderstood, I meant the second chat", _english), Is.True);
+        // Ordinary chatter that merely sounds similar is still dropped.
+        Assert.That(OpenMicAddressee.Assess("you know what I mean", _english), Is.EqualTo(OpenMicAddressee.Verdict.SideChatter));
+        Assert.That(OpenMicAddressee.Assess("I think we should leave around six", _english), Is.EqualTo(OpenMicAddressee.Verdict.SideChatter));
+
         // Open-mic visual Listening orb promotes immediately for clear commands, never for side talk.
         Assert.That(OpenMicAddressee.ShouldShowListeningOrb("Click play", shortAnswerWindowOpen: false, lexicon: _english), Is.True);
         Assert.That(OpenMicAddressee.ShouldShowListeningOrb("Great. Can you take me to X?", shortAnswerWindowOpen: false, lexicon: _english), Is.True);

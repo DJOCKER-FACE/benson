@@ -701,10 +701,17 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         if (!root.TryGetProperty("usage", out var u) || u.ValueKind != JsonValueKind.Object)
             return null;
 
-        int totalIn = TryGetInt(u, "prompt_tokens") ?? 0;
+        // DeepSeek reports cache hits at the top level (prompt_cache_hit_tokens / prompt_cache_miss_tokens) as
+        // well as, on newer models, in prompt_tokens_details.cached_tokens. Read both shapes so the cache-hit
+        // rate and the cached price are right whichever one the platform returns.
+        int? cacheHit = TryGetInt(u, "prompt_cache_hit_tokens");
+        int? cacheMiss = TryGetInt(u, "prompt_cache_miss_tokens");
+        int totalIn = TryGetInt(u, "prompt_tokens") ?? ((cacheHit ?? 0) + (cacheMiss ?? 0));
         int cachedRead = 0;
         if (u.TryGetProperty("prompt_tokens_details", out var details) && details.ValueKind == JsonValueKind.Object)
             cachedRead = TryGetInt(details, "cached_tokens") ?? 0;
+        if (cachedRead == 0) cachedRead = cacheHit ?? 0;
+        cachedRead = Math.Clamp(cachedRead, 0, totalIn);
 
         int uncachedIn = Math.Max(0, totalIn - cachedRead);
         int output = TryGetInt(u, "completion_tokens") ?? 0;

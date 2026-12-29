@@ -137,6 +137,35 @@ public sealed class WindowsAuditFixesTests
     }
 
     [Test]
+    public void AppState_EventLogKeepsALongerWindow_AndCarriesOverARestart()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), $"benson-log-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string logPath = Path.Combine(dir, "events.log");
+            var secrets = new InMemorySecretStore();
+            var first = new AppState(secrets, earlybirdAvailable: false, settingsPath: Path.Combine(dir, "settings.json"), eventsLogPath: logPath);
+            for (int i = 1; i <= 120; i++) first.AppendLog($"line {i}");
+            first.FlushLogNow();
+            var lines = first.GetRecentLog();
+            Assert.That(lines, Has.Count.EqualTo(120), "the log keeps more than the old 80-line window");
+            Assert.That(lines[^1], Does.Contain("line 120"));
+
+            var reopened = new AppState(secrets, earlybirdAvailable: false, settingsPath: Path.Combine(dir, "settings.json"), eventsLogPath: logPath);
+            Assert.That(reopened.GetRecentLog(), Has.Count.EqualTo(120), "a restart carries the previous log on");
+            Assert.That(reopened.GetRecentLog()[0], Does.Contain("line 1"));
+            reopened.AppendLog("after restart");
+            reopened.FlushLogNow();
+            Assert.That(File.ReadAllText(logPath), Does.Contain("line 1").And.Contain("after restart"));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
     public void AppState_RecordUsage_IsThreadSafeUnderConcurrency()
     {
         string dir = Path.Combine(Path.GetTempPath(), $"benson-usage-test-{Guid.NewGuid():N}");

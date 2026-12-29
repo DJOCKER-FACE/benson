@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -149,6 +150,26 @@ public sealed class JevClient
     /// </summary>
     public static Func<Uri, CancellationToken, Task>? LocalServerStarter { get; set; }
 
+    /// <summary>
+    /// Benson sets this to write every helper call (kind, answer or failure, tokens, latency) to the app log, so it
+    /// is visible which checks ran and what the local or cloud helper answered.
+    /// </summary>
+    public static Action<string>? CallLogger { get; set; }
+
+    private static string AccessKind(JevAccess access) =>
+        access.IsLocal ? "local" : access.ViaOpenRouter ? "OpenRouter" : "TypeSafe";
+
+    private static string Excerpt(string? text, int max = 90)
+    {
+        string flat = (text ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return flat.Length <= max ? flat : flat[..max] + "\u2026";
+    }
+
+    private static void LogCall(string message)
+    {
+        try { CallLogger?.Invoke(message); } catch { }
+    }
+
     private const string AddressedInstructions =
         "Determine whether the speaker is talking to the assistant itself right now: giving it a command, asking it a question, correcting it or telling it to stop. It is false when the speaker is talking to another person or to themselves, also when they mention the assistant by name, describe what it does or did, or quote a command.";
 
@@ -236,11 +257,13 @@ public sealed class JevClient
             json = access.IsLocal ? BuildLocalRequestJson(state, questions) : BuildRequestJson(LatestModelId, state, questions);
         }
 
-        var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct).ConfigureAwait(false);
+        var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct, "name check").ConfigureAwait(false);
         if (resp is null)
             return null;
 
         double addrProb = ExtractNoul(resp.Value.Answers, "addressed_to_assistant") ?? 1.0;
+        LogCall(string.Create(CultureInfo.InvariantCulture,
+            $"Helper[{AccessKind(access)}] name check: addressed={addrProb:F2}, {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms (\"{Excerpt(sentence)}\")"));
         return new JevVoiceTriage(addrProb, 0.0, resp.Value.InputTokens, resp.Value.LatencyMs, resp.Value.CostUsd);
     }
 
@@ -270,34 +293,41 @@ public sealed class JevClient
             // A local CPU model pays for every token. Ordinary speech only needs the addressed question; the
             // sleep question is asked only when the first answer says the speech may not be for Benson.
             long started = Stopwatch.GetTimestamp();
-            var first = await SendRawJsonAsync(BuildLocalRequestJson(state, AddressedOnlyQuestions()), includeVisionHeader: false, access, ct).ConfigureAwait(false);
+            var first = await SendRawJsonAsync(BuildLocalRequestJson(state, AddressedOnlyQuestions()), includeVisionHeader: false, access, ct, "triage").ConfigureAwait(false);
             if (first is null)
                 return null;
 
             double addressed = ExtractNoul(first.Value.Answers, "addressed_to_assistant") ?? 1.0;
             double sleep = 0.0;
             int tokens = first.Value.InputTokens;
+            bool askedSleep = false;
             if (addressed < 0.25)
             {
-                var second = await SendRawJsonAsync(BuildLocalRequestJson(state, SleepOnlyQuestions()), includeVisionHeader: false, access, ct).ConfigureAwait(false);
+                askedSleep = true;
+                var second = await SendRawJsonAsync(BuildLocalRequestJson(state, SleepOnlyQuestions()), includeVisionHeader: false, access, ct, "triage sleep check").ConfigureAwait(false);
                 if (second is not null)
                 {
                     sleep = ExtractNoul(second.Value.Answers, "wants_sleep") ?? 0.0;
                     tokens += second.Value.InputTokens;
                 }
             }
-            return new JevVoiceTriage(addressed, sleep, tokens, LlmNetworking.ElapsedMs(started), null);
+            int elapsed = LlmNetworking.ElapsedMs(started);
+            LogCall(string.Create(CultureInfo.InvariantCulture,
+                $"Helper[local] triage: addressed={addressed:F2}, sleep={sleep:F2}{(askedSleep ? " (asked sleep)" : "")}, {tokens} tok, {elapsed} ms (\"{Excerpt(utterance)}\")"));
+            return new JevVoiceTriage(addressed, sleep, tokens, elapsed, null);
         }
 
         string json = access.IsLocal
             ? BuildLocalRequestJson(state, AddresseeQuestions())
             : BuildAddresseeRequestJson(utterance, wakeWord, frontmostApp, access.ViaOpenRouter);
-        var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct).ConfigureAwait(false);
+        var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct, "triage").ConfigureAwait(false);
         if (resp is null)
             return null;
 
         double addrProb = ExtractNoul(resp.Value.Answers, "addressed_to_assistant") ?? 1.0;
         double sleepProb = ExtractNoul(resp.Value.Answers, "wants_sleep") ?? 0.0;
+        LogCall(string.Create(CultureInfo.InvariantCulture,
+            $"Helper[{AccessKind(access)}] triage: addressed={addrProb:F2}, sleep={sleepProb:F2}, {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms (\"{Excerpt(utterance)}\")"));
         return new JevVoiceTriage(addrProb, sleepProb, resp.Value.InputTokens, resp.Value.LatencyMs, resp.Value.CostUsd);
     }
 
@@ -354,11 +384,13 @@ public sealed class JevClient
             }
         };
 
-        var resp = await CallSystemOneAsync(JsonValue.Create(snippet)!, questions, access, ct).ConfigureAwait(false);
+        var resp = await CallSystemOneAsync(JsonValue.Create(snippet)!, questions, access, ct, "injection screen").ConfigureAwait(false);
         if (resp is null)
             return null;
 
         double prob = ExtractNoul(resp.Value.Answers, "has_injection") ?? 0.0;
+        LogCall(string.Create(CultureInfo.InvariantCulture,
+            $"Helper[{AccessKind(access)}] injection screen: p={prob:F2}, {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms ({snippet.Length} chars)"));
         return new JevInjectionCheck(prob, resp.Value.InputTokens, resp.Value.LatencyMs);
     }
 
@@ -385,14 +417,20 @@ public sealed class JevClient
         string json = access.IsLocal
             ? BuildLocalVisionBoxRequestJson(targetDescription, jpegData)
             : BuildVisionBoxRequestJson(targetDescription, jpegData);
-        var resp = await SendRawJsonAsync(json, includeVisionHeader: !access.IsLocal, access, ct).ConfigureAwait(false);
+        var resp = await SendRawJsonAsync(json, includeVisionHeader: !access.IsLocal, access, ct, "box").ConfigureAwait(false);
         if (resp is null)
             return null;
 
         var box = ExtractBox(resp.Value.Answers, "target_box");
         if (box is null)
+        {
+            LogCall(string.Create(CultureInfo.InvariantCulture,
+                $"Helper[{AccessKind(access)}] box: no box for \"{Excerpt(targetDescription, 60)}\", {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms"));
             return null;
+        }
 
+        LogCall(string.Create(CultureInfo.InvariantCulture,
+            $"Helper[{AccessKind(access)}] box: {box.Value.Rect.X:0.00},{box.Value.Rect.Y:0.00} {box.Value.Rect.Width:0.00}x{box.Value.Rect.Height:0.00} conf={box.Value.Confidence:F2}, {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms (\"{Excerpt(targetDescription, 60)}\")"));
         return new JevBoxResult(box.Value.Rect, box.Value.Confidence, resp.Value.InputTokens, resp.Value.LatencyMs);
     }
 
@@ -445,14 +483,22 @@ public sealed class JevClient
             }
         };
 
-        var resp = await CallSystemOneAsync(state, questions, access, ct).ConfigureAwait(false);
+        var resp = await CallSystemOneAsync(state, questions, access, ct, "AX choice").ConfigureAwait(false);
         if (resp is null)
             return null;
 
         var picked = ExtractChoice(resp.Value.Answers, "element_id");
         if (picked is null || picked.Value.Choice == "none")
+        {
+            LogCall(string.Create(CultureInfo.InvariantCulture,
+                $"Helper[{AccessKind(access)}] AX choice: none of {limit} for \"{Excerpt(targetDescription, 60)}\", {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms"));
             return null;
+        }
 
+        var chosen = elements.FirstOrDefault(el => $"id_{el.Id}" == picked.Value.Choice);
+        string what = chosen is null ? picked.Value.Choice : $"{picked.Value.Choice} ({chosen.Role}: {Excerpt(chosen.Title, 40)})";
+        LogCall(string.Create(CultureInfo.InvariantCulture,
+            $"Helper[{AccessKind(access)}] AX choice: {what}, conf={picked.Value.Confidence:F2} of {limit}, {resp.Value.InputTokens} tok, {resp.Value.LatencyMs} ms (\"{Excerpt(targetDescription, 60)}\")"));
         return new JevChoiceResult(picked.Value.Choice, picked.Value.Confidence, resp.Value.InputTokens, resp.Value.LatencyMs);
     }
 
@@ -711,19 +757,21 @@ public sealed class JevClient
         JsonNode state,
         JsonObject questions,
         JevAccess access,
-        CancellationToken ct)
+        CancellationToken ct,
+        string kind)
     {
         string json = access.IsLocal
             ? BuildLocalRequestJson(state, questions)
             : BuildRequestJson(LatestModelId, state, questions);
-        return SendRawJsonAsync(json, includeVisionHeader: false, access, ct);
+        return SendRawJsonAsync(json, includeVisionHeader: false, access, ct, kind);
     }
 
     private async Task<(JsonElement Answers, int InputTokens, int LatencyMs, double? CostUsd)?> SendRawJsonAsync(
         string json,
         bool includeVisionHeader,
         JevAccess access,
-        CancellationToken ct)
+        CancellationToken ct,
+        string kind = "request")
     {
         if (access.IsLocal && LocalServerStarter is { } starter)
         {
@@ -742,6 +790,7 @@ public sealed class JevClient
         }
 
         long start = Stopwatch.GetTimestamp();
+        string label = AccessKind(access);
         using var req = new HttpRequestMessage(HttpMethod.Post, access.Endpoint)
         {
             Version = HttpVersion.Version20,
@@ -762,18 +811,35 @@ public sealed class JevClient
         {
             using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             int status = (int)resp.StatusCode;
-            if (status is < 200 or >= 300)
-                return null;
-
             string body = await LlmNetworking.ReadLimitedStringAsync(resp.Content, MaxResponseBytes, ct).ConfigureAwait(false);
+            if (status is < 200 or >= 300)
+            {
+                string detail = Excerpt(body, 200);
+                LogCall(string.Create(CultureInfo.InvariantCulture,
+                    $"Helper[{label}] {kind}: failed (HTTP {status}{(detail.Length > 0 ? ": " + detail : "")}), {LlmNetworking.ElapsedMs(start)} ms"));
+                return null;
+            }
+
             var parsed = ParseSystemOneJson(body, access.Endpoint);
             if (parsed is null)
+            {
+                LogCall(string.Create(CultureInfo.InvariantCulture,
+                    $"Helper[{label}] {kind}: unexpected reply ({Excerpt(body, 160)}), {LlmNetworking.ElapsedMs(start)} ms"));
                 return null;
+            }
 
             return (parsed.Value.Answers, parsed.Value.InputTokens, LlmNetworking.ElapsedMs(start), parsed.Value.CostUsd);
         }
-        catch
+        catch (OperationCanceledException)
         {
+            LogCall(string.Create(CultureInfo.InvariantCulture,
+                $"Helper[{label}] {kind}: cancelled after {LlmNetworking.ElapsedMs(start)} ms"));
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LogCall(string.Create(CultureInfo.InvariantCulture,
+                $"Helper[{label}] {kind}: failed ({ex.GetType().Name}: {ex.Message}), {LlmNetworking.ElapsedMs(start)} ms"));
             return null;
         }
     }

@@ -252,8 +252,6 @@ public sealed class ActionJournal
     private static string[] LinesOf(string text) => text.Split(LineEnds, StringSplitOptions.RemoveEmptyEntries);
     private static string Start(string text, int length) => text.Length <= length ? text : text[..length];
 
-    private const int PicturesToGoAtOnce = 3;
-
     /// <summary>
     /// Compacts long session history using <see cref="CompactedSummaryText"/> and prunes old screenshots.
     /// </summary>
@@ -278,9 +276,11 @@ public sealed class ActionJournal
             msgs = [summaryMsg, .. tail];
         }
 
-        // Every picture that stays makes all later requests slower: eight of them, 0.3 s each time. But a picture that goes
-        // changes the request from there on, and all of that is read anew. So several go at once, and then none for a while.
-        if (compacts || msgs.Count(m => m.HasImage) > keepCount + PicturesToGoAtOnce)
+        // Between compactions the history is append-only: not one older message may change. DeepSeek's automatic prefix
+        // cache only pays off while the whole earlier request stays byte-identical, so dropping a picture in the middle
+        // of the history made every later turn send all of it again as uncached input. Old pictures therefore go only
+        // when the history compacts (or the caller keeps fewer messages in the first place).
+        if (compacts)
         {
             int seen = 0;
             for (int i = msgs.Count - 1; i >= 0; i--)

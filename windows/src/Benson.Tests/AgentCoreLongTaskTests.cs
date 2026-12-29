@@ -121,20 +121,30 @@ public sealed class AgentCoreLongTaskTests
     }
 
     [Test]
-    public void OldPicturesGoSeveralAtOnce_SoTheRequestStaysTheSameInBetween()
+    public void PicturesStayBetweenCompactions_SoTheCachedPrefixNeverChanges()
     {
         List<ConversationMessage> session = [];
         List<int> pictures = [];
-        for (int i = 1; i <= 10; i++)
+        for (int i = 1; i <= 12; i++)
         {
+            string[] before = session.Select(m => $"{m.Role}|{m.Text}|{m.HasImage}").ToArray();
             session.Add(new ConversationMessage(ConversationRole.User, $"OBSERVATION AFTER TURN {i}:", imageJpeg: [1, 2, 3]));
             session = ActionJournal.PruneAndCompact(session, maxScreenshots: 2);
             session.Add(new ConversationMessage(ConversationRole.Assistant, $"Ran: step {i}"));
             pictures.Add(session.Count(m => m.HasImage));
+            Assert.That(session.Take(before.Length).Select(m => $"{m.Role}|{m.Text}|{m.HasImage}"), Is.EqualTo(before),
+                $"no older message may change before the history compacts (turn {i})");
         }
-        Assert.That(pictures, Is.EqualTo(new[] { 1, 2, 3, 4, 5, 2, 3, 4, 5, 2 }));
-        Assert.That(session.Where(m => m.Role == ConversationRole.User).TakeLast(2).All(m => m.HasImage), "the newest ones stay");
-        Assert.That(session, Has.Count.EqualTo(20));
+        Assert.That(pictures, Is.EqualTo(Enumerable.Range(1, 12).ToArray()),
+            "pictures accumulate untouched until compaction: dropping them earlier would invalidate the provider's cached prefix");
+
+        // The 13th observation pushes the history past 24 messages: it compacts, and only then do old pictures go.
+        session.Add(new ConversationMessage(ConversationRole.User, "OBSERVATION AFTER TURN 13:", imageJpeg: [1, 2, 3]));
+        session = ActionJournal.PruneAndCompact(session, maxScreenshots: 2);
+        Assert.That(session[0].Text, Does.StartWith(ActionJournal.CompactionHeader));
+        Assert.That(session.Count(m => m.HasImage), Is.EqualTo(2), "the newest pictures stay");
+        Assert.That(session.Where(m => m.Role == ConversationRole.User).TakeLast(2).All(m => m.HasImage));
+        Assert.That(session, Has.Count.EqualTo(9));
     }
 
     [Test]

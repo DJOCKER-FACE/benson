@@ -62,8 +62,12 @@ public sealed partial class JarvisOrchestrator
     private async Task<EarlyReply?> AskEarlyAsync(string instructions, string words, int maxTokens)
     {
         if (EarlyRoute() is not { } route) return null;
+        long began = Environment.TickCount64;
         var reply = await EarlyClient.AskAsync(instructions, words, maxTokens, route.ModelId, route.ApiKey).ConfigureAwait(false);
-        if (reply is { } answer) _state.RecordUsage(answer.InputTokens, 0, answer.OutputTokens, answer.CostUsd);
+        if (reply is { } answer)
+            RecordLlmUsage("early check", route.ModelId,
+                new LLMTokenUsage(answer.InputTokens, answer.CachedReadTokens, 0, answer.OutputTokens, answer.CostUsd),
+                (int)(Environment.TickCount64 - began));
         return reply;
     }
 

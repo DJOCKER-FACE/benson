@@ -48,8 +48,8 @@ internal static class EarlyQuestions
     }
 }
 
-/// <summary>An answer as it was written, and what it cost.</summary>
-internal readonly record struct EarlyReply(string Text, int InputTokens, int OutputTokens, double CostUsd);
+/// <summary>An answer as it was written, and what it cost. <paramref name="InputTokens"/> is the uncached part.</summary>
+internal readonly record struct EarlyReply(string Text, int InputTokens, int OutputTokens, double CostUsd, int CachedReadTokens = 0);
 
 /// <summary>Sends a short question through OpenRouter, for any model there.</summary>
 internal sealed class EarlyQuestionClient(HttpClient? http = null)
@@ -89,7 +89,11 @@ internal sealed class EarlyQuestionClient(HttpClient? http = null)
             if (root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() is not { } text) return null;
             if (!root.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) return new(text, 0, 0, 0);
             int Tokens(string name) => usage.TryGetProperty(name, out var value) && value.TryGetInt32(out int count) ? count : 0;
-            return new(text, Tokens("prompt_tokens"), Tokens("completion_tokens"), OpenRouterCatalog.ReportedCostUsd(usage, Url) ?? 0);
+            int cached = usage.TryGetProperty("prompt_tokens_details", out var details) && details.ValueKind == JsonValueKind.Object
+                         && details.TryGetProperty("cached_tokens", out var cachedEl) && cachedEl.TryGetInt32(out int cachedCount) ? cachedCount : 0;
+            int prompt = Tokens("prompt_tokens");
+            cached = Math.Clamp(cached, 0, prompt);
+            return new(text, Math.Max(0, prompt - cached), Tokens("completion_tokens"), OpenRouterCatalog.ReportedCostUsd(usage, Url) ?? 0, cached);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or IndexOutOfRangeException)
         {

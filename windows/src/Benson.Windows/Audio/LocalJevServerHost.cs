@@ -234,10 +234,25 @@ public sealed class LocalJevServerHost : IDisposable
         void Collect(string? line)
         {
             if (string.IsNullOrWhiteSpace(line)) return;
+            string clean = line.Trim().TrimEnd('\r');
+            if (clean.Length == 0) return;
             lock (tail)
             {
-                tail.AppendLine(line.Trim());
+                tail.AppendLine(clean);
                 if (tail.Length > 3000) tail.Remove(0, tail.Length - 3000);
+            }
+            // Put the server's own lifecycle lines (model loaded/unloaded, listening) in the app log so it is visible
+            // when the local helper is up, when its model went to sleep and when it woke again. Progress bars stay out.
+            if (!clean.StartsWith("Loading weights:", StringComparison.Ordinal) &&
+                (clean.Contains("Loaded ", StringComparison.Ordinal) ||
+                 clean.Contains("unloaded", StringComparison.OrdinalIgnoreCase) ||
+                 clean.Contains("listening on", StringComparison.OrdinalIgnoreCase) ||
+                 clean.Contains("Traceback", StringComparison.Ordinal) ||
+                 clean.Contains("Error", StringComparison.OrdinalIgnoreCase) ||
+                 clean.Contains("Exception", StringComparison.OrdinalIgnoreCase) ||
+                 clean.Contains("not found", StringComparison.OrdinalIgnoreCase)))
+            {
+                _log($"OneJev local: {clean}");
             }
         }
 

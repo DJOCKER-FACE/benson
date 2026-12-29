@@ -30,11 +30,15 @@ Benson uses the helper model for:
 
 Choose **Settings → Helper model → OneJev (local)**. Nothing needs to be running beforehand:
 
-- **Started with your session:** when a session wakes, Benson launches this server as a hidden child process on
-  the URL saved in Settings (default `http://127.0.0.1:8000/v1/systemone`).
+- **Started with Benson:** Benson launches this server as a hidden child process at startup and again whenever a
+  session wakes, on the URL saved in Settings (default `http://127.0.0.1:8000/v1/systemone`).
 - **Idle = no model in RAM:** after 60 s without a helper request the model is unloaded from memory and reloaded
-  on the next request (~2 s). When the session ends ("sleep") or Benson quits, the server process is stopped; a
-  10-minute idle exit is the safety net.
+  on the next request (~2 s, or immediately when a session wakes and prewarms it). After 5 minutes idle the
+  sidecar process exits; Benson starts it again when needed. Quitting Benson stops the server it started.
+- **In the event log:** every helper call is logged with its kind, answer (probabilities, chosen control or box),
+  tokens and latency, or the failure (for example when the sidecar is still starting). The server's own
+  `Loaded…` / `unloaded…` / `listening…` lines are forwarded to the same log
+  (`%LOCALAPPDATA%\Benson\Logs\events.log`, carried across restarts).
 - **One copy of everything:** the official model lives in
   `%LOCALAPPDATA%\Benson\Models\OneJev\OneJev1.6-0.8B`, the Python environment in
   `%LOCALAPPDATA%\Benson\Runtime\onejev\venv`; scripts ship under `Resources\OneJev`. If missing on a new PC,

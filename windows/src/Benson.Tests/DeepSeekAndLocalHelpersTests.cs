@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Benson.Core.Abstractions;
 using Benson.Core.Headless;
@@ -115,6 +116,39 @@ public sealed class DeepSeekProviderTests
     }
 
     [Test]
+    public void DeepSeekUsageReadsTopLevelCacheHitAndMissTokens()
+    {
+        var endpoint = new Uri("https://api.deepseek.com/chat/completions");
+        using var doc = JsonDocument.Parse("""
+            {"usage":{"prompt_tokens":1000,"completion_tokens":50,"prompt_cache_hit_tokens":800,"prompt_cache_miss_tokens":200}}
+            """);
+        var usage = CustomOpenAIClient.ParseUsage(doc.RootElement, "deepseek-flash", isLocal: false, endpoint);
+        Assert.That(usage, Is.Not.Null);
+        Assert.That(usage!.InputTokens, Is.EqualTo(200));
+        Assert.That(usage.CachedReadTokens, Is.EqualTo(800));
+        Assert.That(usage.OutputTokens, Is.EqualTo(50));
+        Assert.That(usage.EstimatedUsd, Is.EqualTo((200 * 0.15 + 800 * 0.003 + 50 * 0.60) / 1_000_000).Within(1e-12));
+
+        // Without prompt_tokens the hit/miss pair still adds up to the whole input.
+        using var split = JsonDocument.Parse("""
+            {"usage":{"prompt_cache_hit_tokens":640,"prompt_cache_miss_tokens":160,"completion_tokens":10}}
+            """);
+        var inferred = CustomOpenAIClient.ParseUsage(split.RootElement, "deepseek-flash", isLocal: false, endpoint);
+        Assert.That(inferred, Is.Not.Null);
+        Assert.That(inferred!.InputTokens, Is.EqualTo(160));
+        Assert.That(inferred.CachedReadTokens, Is.EqualTo(640));
+
+        // OpenAI-style prompt_tokens_details is used when both shapes are present.
+        using var both = JsonDocument.Parse("""
+            {"usage":{"prompt_tokens":1000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":300},"prompt_cache_hit_tokens":900}}
+            """);
+        var preferDetails = CustomOpenAIClient.ParseUsage(both.RootElement, "deepseek-flash", isLocal: false, endpoint);
+        Assert.That(preferDetails, Is.Not.Null);
+        Assert.That(preferDetails!.CachedReadTokens, Is.EqualTo(300));
+        Assert.That(preferDetails.InputTokens, Is.EqualTo(700));
+    }
+
+    [Test]
     public void StateTracksTheDeepSeekKeyAndModel()
     {
         using var folder = new NameCheckTests.TempFolder();
@@ -194,6 +228,49 @@ public sealed class LocalOneJevHelperTests
             Requests.Add((request.RequestUri!, await request.Content!.ReadAsStringAsync(cancellationToken)));
             string reply = _replies.Count > 0 ? _replies.Dequeue() : "{}";
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    private sealed class FailingHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+    }
+
+    private sealed class ThrowingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new HttpRequestException("No connection could be made because the target machine actively refused it. (127.0.0.1:8000)");
+    }
+
+    [Test]
+    public async Task HelperCallsAndFailuresAreWrittenToTheCallLogger()
+    {
+        var lines = new List<string>();
+        JevClient.CallLogger = lines.Add;
+        try
+        {
+            var ok = new CaptureHandler("""{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.93}},"usage":{"input_tokens":118}}""");
+            var triage = await new JevClient(new HttpClient(ok)).ClassifyNamedSentenceAsync(
+                "Benson, open Notepad", "benson", "Notepad", JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
+            Assert.That(triage, Is.Not.Null);
+            Assert.That(lines, Has.Count.EqualTo(1));
+            Assert.That(lines[0], Does.Contain("Helper[local] name check").And.Contain("addressed=0.93").And.Contain("118 tok").And.Contain("Benson, open Notepad"));
+
+            var unavailable = new JevClient(new HttpClient(new ThrowingHandler()));
+            var missing = await unavailable.ClassifyNamedSentenceAsync(
+                "Benson, open Notepad", "benson", "Notepad", JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
+            Assert.That(missing, Is.Null);
+            Assert.That(lines[^1], Does.Contain("Helper[local] name check: failed (HttpRequestException").And.Contain("refused"));
+
+            var failing = new JevClient(new HttpClient(new FailingHandler(HttpStatusCode.UnprocessableEntity, """{"detail":"questions must be a non-empty object"}""")));
+            var box = await failing.LocateUIElementBoxAsync("Save", [1, 2, 3], JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
+            Assert.That(box, Is.Null);
+            Assert.That(lines[^1], Does.Contain("Helper[local] box: failed (HTTP 422").And.Contain("questions must be a non-empty object"));
+        }
+        finally
+        {
+            JevClient.CallLogger = null;
         }
     }
 

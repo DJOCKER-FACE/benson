@@ -150,9 +150,10 @@ public sealed partial class JarvisOrchestrator
     private async Task<(string Text, double CostUsd)> AskAboutPicturesAsync(string words, IReadOnlyList<SideRequest.Picture> pictures, CancellationToken ct)
     {
         if (SideRoute(ModelTier.Vision) is not { } route) throw LLMClientException.MissingApiKey();
+        long began = Environment.TickCount64;
         var reply = await AskAside(new SideRequest(route, WatchQuestion.Instructions, RedactIfEnabled(words), pictures), ct).ConfigureAwait(false);
         if (reply.Usage is not { } usage) return (reply.Text, 0);
-        _state.RecordUsage(usage.InputTokens, usage.CachedReadTokens, usage.OutputTokens, usage.EstimatedUsd);
+        RecordLlmUsage("watch", route.ModelId, usage, (int)(Environment.TickCount64 - began));
         return (reply.Text, usage.EstimatedUsd);
     }
 
