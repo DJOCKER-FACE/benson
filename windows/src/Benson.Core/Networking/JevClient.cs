@@ -13,21 +13,67 @@ namespace Benson.Core.Networking;
 /// </summary>
 public readonly struct JevAccess
 {
+    /// <summary>Where the local OneJev bridge listens unless Settings says otherwise.</summary>
+    public const string DefaultLocalEndpoint = "http://127.0.0.1:8000/v1/systemone";
+
     private static readonly Uri TypeSafeEndpoint = new("https://api.typesafe.ai/v1/systemone");
     private static readonly Uri OpenRouterEndpoint = new($"{OpenRouterCatalog.BaseUrl}/decisions");
 
-    private JevAccess(string key, bool viaOpenRouter)
+    private JevAccess(string key, bool viaOpenRouter, bool isLocal, Uri endpoint)
     {
-        Key = key;
+        Key = key ?? string.Empty;
         ViaOpenRouter = viaOpenRouter;
+        IsLocal = isLocal;
+        Endpoint = endpoint;
     }
 
     public string Key { get; }
     public bool ViaOpenRouter { get; }
-    public Uri Endpoint => ViaOpenRouter ? OpenRouterEndpoint : TypeSafeEndpoint;
+    /// <summary>A OneJev/System One server on this computer (Flide, or the local ONNX bridge), not TypeSafe's cloud.</summary>
+    public bool IsLocal { get; }
+    public Uri Endpoint { get; }
 
-    public static JevAccess TypeSafe(string key) => new(key, viaOpenRouter: false);
-    public static JevAccess OpenRouter(string key) => new(key, viaOpenRouter: true);
+    public static JevAccess TypeSafe(string key) => new(key, viaOpenRouter: false, isLocal: false, TypeSafeEndpoint);
+    public static JevAccess OpenRouter(string key) => new(key, viaOpenRouter: true, isLocal: false, OpenRouterEndpoint);
+
+    /// <summary>
+    /// A local System One server. The key is optional (Flide started with <c>--api-key</c> wants one).
+    /// </summary>
+    public static JevAccess Local(string? endpoint = null, string? key = null) =>
+        new(key ?? string.Empty, viaOpenRouter: false, isLocal: true, ResolveLocalEndpoint(endpoint));
+
+    /// <summary>
+    /// Reads the endpoint saved in Settings. A bare host such as <c>http://127.0.0.1:8000</c> gets the
+    /// <c>/v1/systemone</c> path; plain HTTP is accepted only for this computer.
+    /// </summary>
+    public static Uri ResolveLocalEndpoint(string? configured) =>
+        TryResolveLocalEndpoint(configured, out var uri) ? uri : new Uri(DefaultLocalEndpoint);
+
+    private static bool TryResolveLocalEndpoint(string? configured, out Uri uri)
+    {
+        string text = (configured ?? string.Empty).Trim();
+        if (text.Length == 0) text = DefaultLocalEndpoint;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var parsed))
+        {
+            uri = new Uri(DefaultLocalEndpoint);
+            return false;
+        }
+        if ((parsed.AbsolutePath is "" or "/") && parsed.Scheme is "http" or "https")
+            parsed = new UriBuilder(parsed) { Path = "/v1/systemone" }.Uri;
+        uri = parsed;
+        return true;
+    }
+
+    /// <summary>True when <paramref name="endpoint"/> is a usable local helper address: HTTP on loopback, or HTTPS anywhere.</summary>
+    public static bool IsUsableLocalEndpoint(string? endpoint, out Uri uri)
+    {
+        if (!TryResolveLocalEndpoint(endpoint, out uri)) return false;
+        if (uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            return !string.IsNullOrWhiteSpace(uri.Host);
+        if (!uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)) return false;
+        string host = uri.Host.Trim('[', ']').ToLowerInvariant();
+        return host is "localhost" or "127.0.0.1" or "::1";
+    }
 }
 
 /// <summary>Whose key judges a sentence with Benson's name in it: one of the two is set.</summary>
@@ -125,10 +171,17 @@ public sealed class JevClient
         JevAccess access,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(access.Key))
+        if (string.IsNullOrEmpty(access.Key) && !access.IsLocal)
             return null;
 
-        string json = BuildAddresseeRequestJson(utterance, wakeWord, frontmostApp, access.ViaOpenRouter);
+        string json = access.IsLocal
+            ? BuildLocalRequestJson(new JsonObject
+            {
+                ["assistant_name"] = wakeWord,
+                ["active_app"] = frontmostApp,
+                ["heard_speech"] = utterance
+            }, AddresseeQuestions())
+            : BuildAddresseeRequestJson(utterance, wakeWord, frontmostApp, access.ViaOpenRouter);
         var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct).ConfigureAwait(false);
         if (resp is null)
             return null;
@@ -165,12 +218,19 @@ public sealed class JevClient
     /// <summary>
     /// Screens untrusted external webpage or screen text for hidden prompt-injection directives.
     /// </summary>
-    public async Task<JevInjectionCheck?> ScreenForPromptInjectionAsync(
+    public Task<JevInjectionCheck?> ScreenForPromptInjectionAsync(
         string untrustedText,
         string apiKey,
+        CancellationToken ct = default) =>
+        ScreenForPromptInjectionAsync(untrustedText, JevAccess.TypeSafe(apiKey), ct);
+
+    /// <summary>Screens text with the given helper endpoint: TypeSafe's cloud or a local OneJev server.</summary>
+    public async Task<JevInjectionCheck?> ScreenForPromptInjectionAsync(
+        string untrustedText,
+        JevAccess access,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(untrustedText) || untrustedText.Length < 24)
+        if ((string.IsNullOrEmpty(access.Key) && !access.IsLocal) || string.IsNullOrEmpty(untrustedText) || untrustedText.Length < 24)
             return null;
 
         string redacted = PrivacyRedactor.RedactText(untrustedText);
@@ -184,7 +244,7 @@ public sealed class JevClient
             }
         };
 
-        var resp = await CallSystemOneAsync(LatestModelId, JsonValue.Create(snippet)!, assets: null, questions, apiKey, ct).ConfigureAwait(false);
+        var resp = await CallSystemOneAsync(JsonValue.Create(snippet)!, questions, access, ct).ConfigureAwait(false);
         if (resp is null)
             return null;
 
@@ -195,17 +255,27 @@ public sealed class JevClient
     /// <summary>
     /// Locates the normalized <c>[0, 1]</c> bounding box of a described UI element in a JPEG screenshot.
     /// </summary>
-    public async Task<JevBoxResult?> LocateUIElementBoxAsync(
+    public Task<JevBoxResult?> LocateUIElementBoxAsync(
         string targetDescription,
         byte[] jpegData,
         string apiKey,
+        CancellationToken ct = default) =>
+        LocateUIElementBoxAsync(targetDescription, jpegData, JevAccess.TypeSafe(apiKey), ct);
+
+    /// <summary>Locates a UI element with the given helper endpoint: TypeSafe's cloud or a local OneJev server.</summary>
+    public async Task<JevBoxResult?> LocateUIElementBoxAsync(
+        string targetDescription,
+        byte[] jpegData,
+        JevAccess access,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(targetDescription) || jpegData is null || jpegData.Length == 0)
+        if ((string.IsNullOrEmpty(access.Key) && !access.IsLocal) || string.IsNullOrEmpty(targetDescription) || jpegData is null || jpegData.Length == 0)
             return null;
 
-        string json = BuildVisionBoxRequestJson(targetDescription, jpegData);
-        var resp = await SendRawJsonAsync(json, includeVisionHeader: true, JevAccess.TypeSafe(apiKey), ct).ConfigureAwait(false);
+        string json = access.IsLocal
+            ? BuildLocalVisionBoxRequestJson(targetDescription, jpegData)
+            : BuildVisionBoxRequestJson(targetDescription, jpegData);
+        var resp = await SendRawJsonAsync(json, includeVisionHeader: !access.IsLocal, access, ct).ConfigureAwait(false);
         if (resp is null)
             return null;
 
@@ -219,13 +289,21 @@ public sealed class JevClient
     /// <summary>
     /// Selects the single accessibility node (up to 40 candidates) best matching <paramref name="targetDescription"/>.
     /// </summary>
-    public async Task<JevChoiceResult?> ChooseBestAXNodeAsync(
+    public Task<JevChoiceResult?> ChooseBestAXNodeAsync(
         string targetDescription,
         IReadOnlyList<AXNodeSnapshot> elements,
         string apiKey,
+        CancellationToken ct = default) =>
+        ChooseBestAXNodeAsync(targetDescription, elements, JevAccess.TypeSafe(apiKey), ct);
+
+    /// <summary>Selects an accessibility node with the given helper endpoint: TypeSafe's cloud or a local OneJev server.</summary>
+    public async Task<JevChoiceResult?> ChooseBestAXNodeAsync(
+        string targetDescription,
+        IReadOnlyList<AXNodeSnapshot> elements,
+        JevAccess access,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(apiKey) || elements is null || elements.Count == 0)
+        if ((string.IsNullOrEmpty(access.Key) && !access.IsLocal) || elements is null || elements.Count == 0)
             return null;
 
         var criteria = new JsonObject
@@ -257,7 +335,7 @@ public sealed class JevClient
             }
         };
 
-        var resp = await CallSystemOneAsync(LatestModelId, state, assets: null, questions, apiKey, ct).ConfigureAwait(false);
+        var resp = await CallSystemOneAsync(state, questions, access, ct).ConfigureAwait(false);
         if (resp is null)
             return null;
 
@@ -273,12 +351,11 @@ public sealed class JevClient
     /// </summary>
     public static string BuildRequestJson(string model, JsonNode state, JsonObject questions, JsonObject? assets = null)
     {
-        var root = new JsonObject
-        {
-            ["model"] = model,
-            ["state"] = state.DeepClone(),
-            ["questions"] = questions.DeepClone()
-        };
+        var root = new JsonObject();
+        if (!string.IsNullOrEmpty(model))
+            root["model"] = model;
+        root["state"] = state.DeepClone();
+        root["questions"] = questions.DeepClone();
 
         if (assets is not null)
             root["assets"] = assets.DeepClone();
@@ -315,6 +392,49 @@ public sealed class JevClient
         };
 
         return BuildRequestJson(PreviewModelId, state, questions, assets);
+    }
+
+    /// <summary>
+    /// A request as a local System One server (Flide or the local ONNX bridge) reads it: no <c>model</c> field is
+    /// required, since that server serves the one model it was started with.
+    /// </summary>
+    public static string BuildLocalRequestJson(JsonNode state, JsonObject questions) =>
+        BuildRequestJson(string.Empty, state, questions);
+
+    /// <summary>
+    /// A vision bounding-box request as Flide reads it: the picture travels in <c>media</c> and the state
+    /// refers to it as <c>&lt;image:1&gt;</c>.
+    /// </summary>
+    public static string BuildLocalVisionBoxRequestJson(string targetDescription, byte[] jpegData)
+    {
+        var state = new JsonObject
+        {
+            ["screen"] = "<image:1>",
+            ["target"] = targetDescription
+        };
+        var media = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "image",
+                ["data"] = $"data:image/jpeg;base64,{Convert.ToBase64String(jpegData)}"
+            }
+        };
+        var questions = new JsonObject
+        {
+            ["target_box"] = new JsonObject
+            {
+                ["type"] = "box",
+                ["instructions"] = "Locate the exact UI button, icon, or element matching `target` in `screen`."
+            }
+        };
+        var root = new JsonObject
+        {
+            ["state"] = state,
+            ["questions"] = questions,
+            ["media"] = media
+        };
+        return root.ToJsonString(LlmNetworking.JsonOptions);
     }
 
     /// <summary>
@@ -401,6 +521,27 @@ public sealed class JevClient
         {
             conf = parsedConf;
         }
+        else if (obj.TryGetProperty("probabilities", out var probs) &&
+                 probs.ValueKind == JsonValueKind.Object)
+        {
+            // A local OneJev response may carry only the probabilities. Rescale the top one from uniform (0)
+            // to certain (1), the same way Flide computes confidence.
+            double best = 0, sum = 0;
+            int count = 0;
+            foreach (var prop in probs.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDouble(out double p) || double.IsNaN(p))
+                    continue;
+                count++;
+                sum += p;
+                if (p > best) best = p;
+            }
+            if (count > 1 && sum > 0)
+            {
+                double top = best / sum;
+                conf = Math.Clamp((top - 1.0 / count) / (1.0 - 1.0 / count), 0.0, 1.0);
+            }
+        }
 
         return (choice, conf);
     }
@@ -457,15 +598,15 @@ public sealed class JevClient
     }
 
     private Task<(JsonElement Answers, int InputTokens, int LatencyMs, double? CostUsd)?> CallSystemOneAsync(
-        string model,
         JsonNode state,
-        JsonObject? assets,
         JsonObject questions,
-        string apiKey,
+        JevAccess access,
         CancellationToken ct)
     {
-        string json = BuildRequestJson(model, state, questions, assets);
-        return SendRawJsonAsync(json, includeVisionHeader: assets is not null, JevAccess.TypeSafe(apiKey), ct);
+        string json = access.IsLocal
+            ? BuildLocalRequestJson(state, questions)
+            : BuildRequestJson(LatestModelId, state, questions);
+        return SendRawJsonAsync(json, includeVisionHeader: false, access, ct);
     }
 
     private async Task<(JsonElement Answers, int InputTokens, int LatencyMs, double? CostUsd)?> SendRawJsonAsync(
@@ -481,7 +622,8 @@ public sealed class JevClient
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = LlmNetworking.CreateJsonContent(json)
         };
-        req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {access.Key}");
+        if (!string.IsNullOrEmpty(access.Key))
+            req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {access.Key}");
         if (access.ViaOpenRouter)
         {
             req.Headers.TryAddWithoutValidation("X-Title", OpenRouterCatalog.AppTitle);

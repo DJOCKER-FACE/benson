@@ -81,6 +81,14 @@ public sealed class AppSettings
     public string CustomBaseUrl { get; set; } = "https://openrouter.ai/api/v1";
     public string CustomModelId { get; set; } = "anthropic/claude-haiku-5-5";
     public ModelCoordinateSpace CustomCoordinateSpace { get; set; } = ModelCoordinateSpace.Auto;
+    /// <summary>Official DeepSeek platform model: deepseek-flash (vision) or deepseek-v4-pro (text only).</summary>
+    public string DeepSeekModelId { get; set; } = Networking.DeepSeekCatalog.DefaultModel;
+    /// <summary>Where the local OneJev/System One helper server listens (Flide or the bundled ONNX bridge).</summary>
+    public string LocalJevEndpoint { get; set; } = Networking.JevAccess.DefaultLocalEndpoint;
+    /// <summary>Which local model transcribes commands after Earlybird wakes: Parakeet (downloaded) or Cohere Transcribe (a GGUF on disk).</summary>
+    public SttEngineChoice SttEngine { get; set; } = SttEngineChoice.Parakeet;
+    /// <summary>Path to a Cohere Transcribe 2.0 GGUF (e.g. cohere-transcribe-2.0-Q4_K_M.gguf). Empty: look in the usual folders.</summary>
+    public string CohereModelPath { get; set; } = "";
 
     /// <summary>
     /// "Terminal and script commands": PowerShell or bash commands and scripts the model runs. Benson's own instant
@@ -182,6 +190,10 @@ public static class BensonPaths
     public static string LogsDirectory => Path.Combine(DataDirectory, "Logs");
     public static string EventsLogPath => Path.Combine(LogsDirectory, "events.log");
     public static string ModelsDirectory => Path.Combine(DataDirectory, "Models");
+    /// <summary>Where the pinned transcribe.cpp runtime (transcribe.dll and its ggml modules) is unpacked.</summary>
+    public static string TranscribeRuntimeDirectory => Path.Combine(DataDirectory, "Runtime", "transcribe");
+    /// <summary>The Cohere Transcribe 2.0 GGUF to use when Settings has no explicit path.</summary>
+    public static string DefaultCohereModelPath => Path.Combine(ModelsDirectory, "cohere-transcribe-2.0-Q4_K_M.gguf");
     public static string VoiceModelPath => Path.Combine(ModelsDirectory, "voice-model", "wespeaker_resnet34_lm.onnx");
     public static string SileroVadModelPath => Path.Combine(ModelsDirectory, "silero-vad", "silero_vad.onnx");
     public static readonly string[] ParakeetRequiredFiles =
@@ -334,6 +346,10 @@ public static class SettingsStore
         if (string.IsNullOrWhiteSpace(s.OpenRouterModelId)) s.OpenRouterModelId = Networking.OpenRouterCatalog.DefaultModel;
         if (string.IsNullOrWhiteSpace(s.CustomBaseUrl)) s.CustomBaseUrl = "https://openrouter.ai/api/v1";
         if (string.IsNullOrWhiteSpace(s.CustomModelId)) s.CustomModelId = "anthropic/claude-haiku-5-5";
+        if (string.IsNullOrWhiteSpace(s.DeepSeekModelId)) s.DeepSeekModelId = Networking.DeepSeekCatalog.DefaultModel;
+        if (string.IsNullOrWhiteSpace(s.LocalJevEndpoint)) s.LocalJevEndpoint = Networking.JevAccess.DefaultLocalEndpoint;
+        if (!Enum.IsDefined(s.SttEngine)) s.SttEngine = SttEngineChoice.Parakeet;
+        s.CohereModelPath = (s.CohereModelPath ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(s.SelectedAudioInputDeviceId)) s.SelectedAudioInputDeviceId = null;
         if (string.IsNullOrWhiteSpace(s.StatusPillPlacement)) s.StatusPillPlacement = "topCenter";
         s.TopBarSpots ??= new();

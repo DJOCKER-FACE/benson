@@ -282,6 +282,11 @@ public static class JarvisPrompts
         {
             inPerM = 0.15; cacheReadPerM = 0.0375; cacheWritePerM = 0.15; outPerM = 0.60;
         }
+        else if (m.Contains("deepseek", StringComparison.Ordinal) && m.Contains("pro", StringComparison.Ordinal))
+        {
+            // Official DeepSeek V4 Pro off-peak list price.
+            inPerM = 0.66; cacheReadPerM = 0.022; cacheWritePerM = 0.66; outPerM = 1.98;
+        }
         else
         {
             inPerM = 0.20; cacheReadPerM = 0.05; cacheWritePerM = 0.20; outPerM = 0.80;

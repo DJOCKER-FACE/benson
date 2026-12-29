@@ -52,6 +52,9 @@ public static class AboutBenson
     [
         new("Earlybird", "Speech model that hears the wake phrase, fine-tuned from Moonshine Tiny.", "MIT", "EARLYBIRD-LICENSE.txt"),
         new("Parakeet", "Speech model by NVIDIA, downloaded as the voice pack.", "CC BY 4.0", null),
+        new("Cohere Transcribe", "Optional speech model (a GGUF file you choose), run by transcribe.cpp.", "Apache 2.0", null),
+        new("transcribe.cpp", "Runs Cohere Transcribe on this computer.", "MIT", null),
+        new("OneJev", "Optional local decision model (helpers, tools/onejev-local).", "Apache 2.0", null),
         new("Silero VAD", "Speech detection, downloaded with the voice pack.", "MIT", null),
         new("sherpa-onnx", "Runs the speech models on this computer.", "Apache 2.0", "SHERPA-ONNX-LICENSE.txt"),
         new("ONNX Runtime", "Runs the reply voices on this computer.", "MIT", "ONNXRUNTIME-LICENSE.txt"),

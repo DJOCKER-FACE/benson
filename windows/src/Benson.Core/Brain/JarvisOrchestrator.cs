@@ -552,7 +552,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
     /// <summary>The connection to the model, and for speech the voice pack, when the user begins to speak or to type.</summary>
     public void PrewarmActiveProvider(bool forSpeech = true)
     {
-        if (forSpeech && _state.NeedsParakeet && _parakeet.IsModelDownloaded)
+        if (forSpeech && _state.NeedsSpeechModel && _parakeet.IsModelDownloaded)
             _ = _parakeet.WarmLoadIfInstalledAsync();
 
         if (_state.UsesGoogleHelper) Gemini.PrewarmConnection();
@@ -661,7 +661,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
         lock (_lock) pendingPreOpen = _lastSpeculativePreOpen is { } p && (DateTimeOffset.UtcNow - p.Timestamp).TotalSeconds < 12 ? p.Target : null;
         var opening = DraftOpening(pendingPreOpen, trimmed);
         if (OrchestratorHelpers.ShouldSkipSpeculativeDraft(pendingPreOpen is not null && opening is null, fromOpenSession, _state.UsesGoogleHelper) ||
-            (fromOpenSession && _state.UsesJevHelper))
+            (fromOpenSession && (_state.UsesJevHelper || _state.UsesLocalJevHelper)))
             return;
 
         var route = ResolveProviderRoute();
@@ -1325,7 +1325,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
             return;
         }
 
-        if (fromOpenSession && (_state.UsesGoogleHelper || _state.UsesJevHelper))
+        if (fromOpenSession && (_state.UsesGoogleHelper || _state.UsesJevHelper || _state.UsesLocalJevHelper))
         {
             var wav = _consumeLatestWav();
             Guid targetTaskId;
@@ -2036,9 +2036,12 @@ public sealed partial class JarvisOrchestrator : IDisposable
         if (route is null)
         {
             run.Outcome = TaskRunOutcome.NoProvider;
-            var missingKeyMsg = _state.ProviderChoice == LLMProviderChoice.OpenRouter
-                ? $"Add an OpenRouter API key in Settings before {AssistantName.Current} can act."
-                : "Add an Anthropic, OpenAI, OpenRouter, or Custom API key in Settings first.";
+            var missingKeyMsg = _state.ProviderChoice switch
+            {
+                LLMProviderChoice.OpenRouter => $"Add an OpenRouter API key in Settings before {AssistantName.Current} can act.",
+                LLMProviderChoice.DeepSeek => $"Add a DeepSeek API key in Settings before {AssistantName.Current} can act.",
+                _ => "Add an Anthropic, OpenAI, OpenRouter, DeepSeek, or Custom API key in Settings first."
+            };
             _state.ErrorPillLabel = "No API key";
             _state.Phase = JarvisPhase.Error;
             _overlay.SyncStatusPillNow();
@@ -4683,7 +4686,9 @@ public sealed partial class JarvisOrchestrator : IDisposable
                     if (_state.HelperKey(HelperModelChoice.Google) is { } gKey)
                         choice = await Gemini.ChooseBestAXNodeAsync(target, snap.Nodes, gKey, ct).ConfigureAwait(false);
                     else if (_state.HelperKey(HelperModelChoice.Jev) is { } jKey)
-                        choice = await JevClient.Shared.ChooseBestAXNodeAsync(target, snap.Nodes, jKey, ct).ConfigureAwait(false);
+                        choice = await JevClient.Shared.ChooseBestAXNodeAsync(target, snap.Nodes, JevAccess.TypeSafe(jKey), ct).ConfigureAwait(false);
+                    else if (_state.LocalJevAccess() is { } localJev)
+                        choice = await JevClient.Shared.ChooseBestAXNodeAsync(target, snap.Nodes, localJev, ct).ConfigureAwait(false);
                     if (choice is { Confidence: >= 0.78 } && choice.Choice.StartsWith("id_", StringComparison.Ordinal) &&
                         int.TryParse(choice.Choice[3..], out var cid))
                     {
@@ -4991,6 +4996,16 @@ public sealed partial class JarvisOrchestrator : IDisposable
                 return r;
             }
         }
+        if (_state.LocalJevAccess() is { } localJev)
+        {
+            var r = await Jev.ClassifyVoiceUtteranceAsync(utterance, _state.WakeWord, frontApp, localJev, ct).ConfigureAwait(false);
+            if (r is not null)
+            {
+                // The local model costs nothing; count the call only.
+                _state.JevCallsCount++;
+                return r;
+            }
+        }
         return null;
     }
 
@@ -5004,12 +5019,17 @@ public sealed partial class JarvisOrchestrator : IDisposable
         }
         else if (_state.HelperKey(HelperModelChoice.Jev) is { } jKey)
         {
-            check = await JevClient.Shared.ScreenForPromptInjectionAsync(text, jKey, ct).ConfigureAwait(false);
+            check = await JevClient.Shared.ScreenForPromptInjectionAsync(text, JevAccess.TypeSafe(jKey), ct).ConfigureAwait(false);
             if (check is not null)
             {
                 _state.JevCallsCount++;
                 _state.RecordUsage(check.InputTokens, 0, 0, JevClient.EstimatedCostUsd(check.InputTokens));
             }
+        }
+        else if (_state.LocalJevAccess() is { } localJev)
+        {
+            check = await JevClient.Shared.ScreenForPromptInjectionAsync(text, localJev, ct).ConfigureAwait(false);
+            if (check is not null) _state.JevCallsCount++;
         }
         if (check is { IsSuspicious: true })
         {
@@ -5626,6 +5646,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
         var oaiKey = _secrets.Load(SecretAccount.OpenAI);
         var orKey = _secrets.Load(SecretAccount.OpenRouter);
         var cusKey = _secrets.Load(SecretAccount.Custom);
+        var dsKey = _secrets.Load(SecretAccount.DeepSeek);
 
         bool isLocalCustom = CustomOpenAIClient.ResolvedEndpointUrl(_state.CustomBaseUrl) is { } cu &&
                              CustomOpenAIClient.IsLocalEndpoint(cu);
@@ -5722,9 +5743,30 @@ public sealed partial class JarvisOrchestrator : IDisposable
                 IsDirectAnthropic: false);
         }
 
+        ProviderRoute? DeepSeekRoute()
+        {
+            if (string.IsNullOrEmpty(dsKey)) return null;
+            string model = _state.DeepSeekModelId;
+            var cs = ModelCoordinateSpace.Auto.Resolve(model, DeepSeekCatalog.BaseUrl);
+            var resilient = new ResilientLlmClient(CustomOpenAIClient.Shared, "DeepSeek", fallback: null, onNotice: _state.AppendLog);
+            return new ProviderRoute(
+                Client: resilient,
+                PrimaryClient: CustomOpenAIClient.Shared,
+                ApiKey: dsKey,
+                ModelId: model,
+                VisionModelId: model,
+                Label: "DeepSeek",
+                CustomBaseUrl: DeepSeekCatalog.BaseUrl,
+                IsLocal: false,
+                CoordSpace: cs,
+                Choice: LLMProviderChoice.DeepSeek,
+                IsDirectAnthropic: false);
+        }
+
         return _state.ProviderChoice switch
         {
             LLMProviderChoice.OpenRouter => OpenRouterRoute(),
+            LLMProviderChoice.DeepSeek => DeepSeekRoute() ?? AnthropicRoute() ?? OpenAiRoute() ?? CustomRoute(),
             LLMProviderChoice.OpenAI => OpenAiRoute() ?? AnthropicRoute() ?? CustomRoute(),
             LLMProviderChoice.Custom => CustomRoute() ?? AnthropicRoute() ?? OpenAiRoute(),
             _ => AnthropicRoute() ?? OpenAiRoute() ?? CustomRoute()

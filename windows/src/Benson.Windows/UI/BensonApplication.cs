@@ -49,7 +49,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
     private readonly ISoundCuePlayer _cues;
     private readonly ITtsPlayer _tts;
     private readonly IWindowsSpeechEngine _windowsSpeech;
-    private readonly IParakeetStt _parakeet;
+    private readonly SelectableStt _parakeet;
     private readonly ISileroVad _silero;
     private readonly SherpaVoiceModel _voiceModel;
 
@@ -117,7 +117,10 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _windowsSpeech = new WindowsSpeechFallbackEngine();
         // Commands in a language the voice pack does not cover go to Windows Speech when it has that language.
         try { _state.SystemSpeechLanguages = _windowsSpeech.InstalledLanguages; } catch { }
-        _parakeet = new SherpaParakeetStt(_state.AppendLog);
+        _parakeet = new SelectableStt(
+            new SherpaParakeetStt(_state.AppendLog),
+            new CohereTranscribeStt(_state.AppendLog, () => _state.CohereModelPath),
+            () => _state.SttEngine);
         _parakeet.SetActiveModelChoice(_state.ParakeetModelChoice);
         _silero = new SherpaSileroVad(_state.AppendLog);
         _voiceModel = new SherpaVoiceModel(_state.AppendLog);
@@ -261,7 +264,8 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
             {
                 SampleWorkingSetMb();
                 _state.IsEarlybirdLoadedInRam = _earlybird.IsLoadedInRam;
-                _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam;
+                _state.IsParakeetLoadedInRam = _parakeet.ParakeetLoadedInRam;
+                _state.IsCohereLoadedInRam = _parakeet.CohereLoadedInRam;
                 _state.IsSileroVadLoaded = _silero.IsReadyForAudioTap;
             }
             if (_hasStarted && _state.IsWakeListeningEnabled && !_state.IsListeningPausedForLock && !_capture.IsRunning && !_state.Permissions.Microphone)
@@ -380,8 +384,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _orchestrator.RecallEarlierConversation();
         _state.IsEarlybirdAvailable = EarlybirdLocalStt.IsAvailableOnDisk();
         _state.IsEarlybirdLoadedInRam = _earlybird.IsLoadedInRam;
-        _state.IsParakeetInstalled = _parakeet.IsModelDownloaded;
-        _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam;
+        SyncSpeechModelState();
         _state.IsSileroVadInstalled = _silero.IsModelCachedOnDisk;
         _state.IsSileroVadLoaded = _silero.IsReadyForAudioTap;
 
@@ -1008,6 +1011,12 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 SyncParakeetResidency();
                 break;
 
+            case nameof(AppState.SttEngine):
+            case nameof(AppState.CohereModelPath):
+                _lastParakeetShouldLoad = false;
+                _ = HandleSpeechEngineChangedAsync();
+                break;
+
             case nameof(AppState.ParakeetModelChoice):
             {
                 var oldCts = Interlocked.Exchange(ref _parakeetDownloadCts, null);
@@ -1020,8 +1029,8 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 _parakeet.SetActiveModelChoice(choice);
                 _state.IsParakeetDownloading = false;
                 _state.ParakeetStatusNote = string.Empty;
-                _state.IsParakeetInstalled = _parakeet.IsModelDownloaded;
-                _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam;
+                _state.IsParakeetInstalled = _parakeet.ParakeetModelDownloaded;
+                _state.IsParakeetLoadedInRam = _parakeet.ParakeetLoadedInRam;
                 _lastParakeetShouldLoad = false;
                 _state.AppendLog($"Voice pack follows the language: {choice.ShortName()} ({(_state.IsParakeetInstalled ? "cached" : "not downloaded")})");
                 SyncParakeetResidency();
@@ -1036,10 +1045,34 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _liveScreen.Sync(_state.IsSessionAwake, _state.Phase, settings, staysOn: _state.EnableSystemAudioEar);
     }
 
+    /// <summary>Copies the active/underlying transcription engines' status into AppState for the UI.</summary>
+    private void SyncSpeechModelState()
+    {
+        _state.IsParakeetInstalled = _parakeet.ParakeetModelDownloaded;
+        _state.IsParakeetLoadedInRam = _parakeet.ParakeetLoadedInRam;
+        _state.IsCohereModelInstalled = _parakeet.CohereModelDownloaded;
+        _state.IsCohereLoadedInRam = _parakeet.CohereLoadedInRam;
+        _state.CohereStatusNote = _parakeet.CohereLastError ?? string.Empty;
+    }
+
+    private async Task HandleSpeechEngineChangedAsync()
+    {
+        try
+        {
+            await _parakeet.OnEngineChangedAsync().ConfigureAwait(false);
+            SyncSpeechModelState();
+            SyncParakeetResidency();
+        }
+        catch (Exception ex)
+        {
+            _state.AppendLog($"Speech engine change failed: {ex.Message}");
+        }
+    }
+
     private void SyncParakeetResidency()
     {
         bool shouldLoad = _state.IsSessionAwake
-                          && _state.NeedsParakeet
+                          && _state.NeedsSpeechModel
                           && _parakeet.IsModelDownloaded;
         if (shouldLoad == _lastParakeetShouldLoad) return;
         _lastParakeetShouldLoad = shouldLoad;
@@ -1048,14 +1081,25 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         {
             _ = _parakeet.WarmLoadIfInstalledAsync().ContinueWith(_ =>
             {
-                _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam;
-                if (!_parakeet.IsLoadedInRam && SherpaLibrary.Note is { } note) _state.ParakeetStatusNote = note;
+                SyncSpeechModelState();
+                if (_state.UsesCohereTranscribe)
+                {
+                    if (!_parakeet.CohereLoadedInRam && _parakeet.CohereLastError is { } cohereNote)
+                        _state.CohereStatusNote = cohereNote;
+                }
+                else if (!_parakeet.ParakeetLoadedInRam && SherpaLibrary.Note is { } note)
+                {
+                    _state.ParakeetStatusNote = note;
+                }
             });
         }
         else
         {
             _ = _parakeet.UnloadFromMemoryAsync().ContinueWith(_ =>
-                _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam);
+            {
+                _state.IsParakeetLoadedInRam = _parakeet.ParakeetLoadedInRam;
+                _state.IsCohereLoadedInRam = _parakeet.CohereLoadedInRam;
+            });
         }
     }
 
@@ -1137,8 +1181,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
 
         _state.IsEarlybirdAvailable = EarlybirdLocalStt.IsAvailableOnDisk();
         _state.IsEarlybirdLoadedInRam = _earlybird.IsLoadedInRam;
-        _state.IsParakeetInstalled = _parakeet.IsModelDownloaded;
-        _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam;
+        SyncSpeechModelState();
         _state.IsSileroVadInstalled = _silero.IsModelCachedOnDisk;
         _state.IsSileroVadLoaded = _silero.IsReadyForAudioTap;
         SampleWorkingSetMb();
@@ -1201,8 +1244,8 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
             bool ok = await _parakeet.DownloadModelAsync(progress, token).ConfigureAwait(false);
             if (!token.IsCancellationRequested && _state.ParakeetModelChoice == choice)
             {
-                _state.IsParakeetInstalled = _parakeet.IsModelDownloaded;
-                _state.IsParakeetLoadedInRam = _parakeet.IsLoadedInRam;
+                _state.IsParakeetInstalled = _parakeet.ParakeetModelDownloaded;
+                _state.IsParakeetLoadedInRam = _parakeet.ParakeetLoadedInRam;
                 _state.ParakeetStatusNote = ok ? $"{choice.ShortName()} installed ($0 offline)." : $"{choice.ShortName()} download failed.";
                 if (ok) SyncParakeetResidency();
                 NoteBackgroundVoicePackResult(stoppedWithoutFinishing: !ok);
@@ -1234,8 +1277,9 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
             await _parakeet.UnloadFromMemoryAsync().ConfigureAwait(false);
             _parakeet.RemoveDownloadedModel();
             _lastParakeetShouldLoad = false;
-            _state.IsParakeetInstalled = false;
-            _state.IsParakeetLoadedInRam = false;
+            _state.IsParakeetInstalled = _parakeet.ParakeetModelDownloaded;
+            _state.IsParakeetLoadedInRam = _parakeet.ParakeetLoadedInRam;
+            _state.IsCohereLoadedInRam = _parakeet.CohereLoadedInRam;
             _state.ParakeetStatusNote = "Parakeet model removed.";
         }
         catch (Exception ex)

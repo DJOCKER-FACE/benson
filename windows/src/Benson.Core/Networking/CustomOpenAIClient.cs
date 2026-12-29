@@ -556,9 +556,17 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
             ["tool_choice"] = toolChoice
         };
 
+        bool isDeepSeek = DeepSeekCatalog.IsDeepSeekEndpoint(ResolvedEndpointUrl(payload.CustomBaseUrl));
+
         // A model that is told nothing thinks as long as its maker chose, often a lot, and Fast would be slow then.
         // OpenRouter fits the word to the model, or leaves it out.
-        if (includeReasoningEffort && (payload.ReasoningEffort.CustomOpenAIValue(isLocal) ?? (isOpenRouter ? "low" : null)) is { } effort)
+        //
+        // DeepSeek's thinking mode is on by default, but with tools it requires every earlier assistant message to
+        // carry back the reasoning_content it came with. Benson keeps only the text of a reply, so thinking is turned
+        // off for DeepSeek requests instead of letting the next turn fail with a 400.
+        if (isDeepSeek)
+            root["thinking"] = new JsonObject { ["type"] = "disabled" };
+        else if (includeReasoningEffort && (payload.ReasoningEffort.CustomOpenAIValue(isLocal) ?? (isOpenRouter ? "low" : null)) is { } effort)
             root["reasoning_effort"] = effort;
 
         routing.AddTo(root);

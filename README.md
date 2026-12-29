@@ -68,7 +68,7 @@ https://github.com/user-attachments/assets/741c644b-6151-4a25-bf29-160ae0257f5a
 - **Does the basics for free:** opening apps, scrolling, dictation and undo use no AI credits
 - **Asks first:** you confirm before it deletes files, pays or sends a message it wrote, and you can say what to change
 - **Watches the cost:** it asks before paid models go over your daily limit
-- **Uses the AI you choose:** Claude, GPT or a model from OpenRouter, with your own key
+- **Uses the AI you choose:** Claude, GPT, the official DeepSeek platform, a local OneJev decision helper, or a model from OpenRouter, with your own key
 - **Runs on your ChatGPT plan:** sign in with ChatGPT Plus or Pro instead of using an API key (Mac, beta)
 - **DeepSeek with zero data retention:** the DeepSeek quick pick (through OpenRouter) runs only at American companies that store nothing you send, never at DeepSeek itself
 - **Works with coding agents:** Claude Code, Codex and Grok Build (formerly Cursor) can use it to control your computer (MCP)

@@ -383,11 +383,16 @@ public sealed class JarvisMcpServer
         return (true, excluded, s.BackgroundModeEnabled);
     }
 
-    private string? JevKeyIfInUse() =>
-        _secrets.Load(SecretAccount.Jev) is { Length: > 0 } key &&
-        HelperModels.InUse(SettingsStore.Load().HelperModel, _secrets.Exists(SecretAccount.GeminiDecision), hasJevKey: true) == HelperModelChoice.Jev
-            ? key
-            : null;
+    private JevAccess? JevAccessIfInUse()
+    {
+        var s = SettingsStore.Load();
+        var inUse = HelperModels.InUse(s.HelperModel, _secrets.Exists(SecretAccount.GeminiDecision), _secrets.Exists(SecretAccount.Jev));
+        if (inUse == HelperModelChoice.Jev && _secrets.Load(SecretAccount.Jev) is { Length: > 0 } key)
+            return JevAccess.TypeSafe(key);
+        if (inUse == HelperModelChoice.Local && JevAccess.IsUsableLocalEndpoint(s.LocalJevEndpoint, out _))
+            return JevAccess.Local(s.LocalJevEndpoint, _secrets.Load(SecretAccount.JevLocal));
+        return null;
+    }
 
     private static (bool Enabled, HashSet<string> ExcludedApps, bool DefaultBackground) NormalizePrivacyPrefs(
         (bool Enabled, HashSet<string> ExcludedApps, bool DefaultBackground) raw)
@@ -612,7 +617,7 @@ public sealed class JarvisMcpServer
                     {
                         hitPt = hit.Center;
                     }
-                    else if (JevKeyIfInUse() is { } jevKey)
+                    else if (JevAccessIfInUse() is { } jevAccess)
                     {
                         if (IsProtectedOrPrivacyBlocked(front.AppName, front.ProcessName, front.Pid, prefs))
                             return TextContent("Blocked by Benson SafetyGate: target app is protected by Privacy Shield", isError: true);
@@ -629,7 +634,7 @@ public sealed class JarvisMcpServer
                                 excludedAppNames: prefs.ExcludedApps,
                                 secureFieldGlobalRects: snap.SecureFieldRects,
                                 ct: ct).ConfigureAwait(false);
-                            var box = await JevClient.Shared.LocateUIElementBoxAsync(target, frame.JpegData, jevKey, ct).ConfigureAwait(false);
+                            var box = await JevClient.Shared.LocateUIElementBoxAsync(target, frame.JpegData, jevAccess, ct).ConfigureAwait(false);
                             if (box is not null)
                                 hitPt = frame.ToLogicalPoint(box.NormalizedCenter.X * frame.EncodedSize.Width, box.NormalizedCenter.Y * frame.EncodedSize.Height);
                         }

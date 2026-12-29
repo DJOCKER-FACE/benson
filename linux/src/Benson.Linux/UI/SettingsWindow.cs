@@ -213,6 +213,7 @@ internal sealed class SettingsWindow : Window
             (LLMProviderChoice.OpenRouter, "OpenRouter"),
             (LLMProviderChoice.Anthropic, "Anthropic"),
             (LLMProviderChoice.OpenAI, "OpenAI"),
+            (LLMProviderChoice.DeepSeek, "DeepSeek (official platform)"),
             (LLMProviderChoice.Custom, "Custom / local (advanced)")
         };
         var providerCombo = UiKit.Combo(providers, shown, v =>
@@ -228,6 +229,7 @@ internal sealed class SettingsWindow : Window
         {
             LLMProviderChoice.OpenAI => SecretAccount.OpenAI,
             LLMProviderChoice.OpenRouter => SecretAccount.OpenRouter,
+            LLMProviderChoice.DeepSeek => SecretAccount.DeepSeek,
             LLMProviderChoice.Custom => SecretAccount.Custom,
             _ => SecretAccount.Anthropic
         };
@@ -261,6 +263,13 @@ internal sealed class SettingsWindow : Window
                     }));
                 }
                 break;
+            case LLMProviderChoice.DeepSeek:
+            {
+                var dsModels = DeepSeekCatalog.Models.Select(m => (m.Id, m.Label)).ToList();
+                var dsCombo = UiKit.Combo(dsModels, dsModels.Any(m => m.Id == _state.DeepSeekModelId) ? _state.DeepSeekModelId : DeepSeekCatalog.DefaultModel, v => _state.DeepSeekModelId = v);
+                providerRows.Children.Add(UiKit.Row("Model", dsCombo, "Official DeepSeek platform (api.deepseek.com). deepseek-flash reads screenshots; deepseek-v4-pro is text only. Thinking is off so tool calls work across turns."));
+                break;
+            }
             case LLMProviderChoice.Custom:
                 foreach (var row in EndpointRows()) providerRows.Children.Add(row);
                 break;
@@ -392,12 +401,25 @@ internal sealed class SettingsWindow : Window
         });
         switcher.Name = "HelperModelCombo";
         var keyBox = new TextBox { PasswordChar = '\u2022', Watermark = $"Paste your {helper.KeyName()}", MinWidth = 280, FontSize = 12 };
-        var status = UiKit.Text(_host.Secrets.Exists(helper.Account()) ? "A key is saved in your keyring." : "No key saved yet.", 11.5, UiKit.Muted, wrap: true);
+        string noKeyText = helper == HelperModelChoice.Local ? "No key saved (optional; only needed if your local server asks for one)." : "No key saved yet.";
+        var status = UiKit.Text(_host.Secrets.Exists(helper.Account()) ? "A key is saved in your keyring." : noKeyText, 11.5, UiKit.Muted, wrap: true);
         var section = UiKit.Section(HelperModels.Title,
             UiKit.Row("Model", switcher, HelperModels.Detail(_state.ProviderChoice)),
             KeyRow(helper.Account(), keyBox, status),
             status,
             UiKit.Text(helper.Note(), 11.5, UiKit.Muted, wrap: true));
+        if (helper == HelperModelChoice.Local)
+        {
+            var endpointBox = new TextBox { Text = _state.LocalJevEndpoint, MinWidth = 280, FontSize = 12 };
+            var endpointStatus = UiKit.Text(_state.LocalJevEndpointValid ? "A local address on this computer, or any HTTPS address." : "Use http:// on this computer (127.0.0.1/localhost) or https:// anywhere.", 11.5, UiKit.Muted, wrap: true);
+            var saveEndpoint = UiKit.Button("Save URL", () =>
+            {
+                _state.LocalJevEndpoint = endpointBox.Text;
+                endpointStatus.Text = _state.LocalJevEndpointValid ? "Saved." : "Use http:// on this computer (127.0.0.1/localhost) or https:// anywhere.";
+            }, primary: true);
+            ((StackPanel)section.Child!).Children.Insert(1, UiKit.Row("Server URL", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { endpointBox, saveEndpoint } }, "The local OneJev System One endpoint (Flide or tools/onejev-local). Default http://127.0.0.1:8000/v1/systemone."));
+            ((StackPanel)section.Child!).Children.Insert(2, endpointStatus);
+        }
         section.Name = "HelperModelSection";
         return section;
     }
@@ -655,9 +677,14 @@ internal sealed class SettingsWindow : Window
         _state.RefreshSecretStatus();
         // A first setup shows OpenRouter before it is the provider in use.
         if (account == SecretAccount.OpenRouter) _state.ProviderChoice = LLMProviderChoice.OpenRouter;
-        if (account is SecretAccount.GeminiDecision or SecretAccount.Jev)
+        if (account is SecretAccount.GeminiDecision or SecretAccount.Jev or SecretAccount.JevLocal or SecretAccount.DeepSeek)
         {
-            status.Text = "Key saved.";
+            if (account == SecretAccount.DeepSeek)
+            {
+                var dsCheck = await ApiKeyValidator.ValidateAsync(ApiKeyValidationTarget.DeepSeek, key);
+                status.Text = dsCheck.Note;
+            }
+            else status.Text = "Key saved.";
             return;
         }
         var target = account switch

@@ -669,7 +669,7 @@ public sealed class AppState : INotifyPropertyChanged
     public int GeminiDecisionCallsCount { get => _geminiDecisionCallsCount; set => SetField(ref _geminiDecisionCallsCount, value); }
 
     private bool _isParakeetInstalled;
-    public bool IsParakeetInstalled { get => _isParakeetInstalled; set => SetField(ref _isParakeetInstalled, value); }
+    public bool IsParakeetInstalled { get => _isParakeetInstalled; set { if (SetField(ref _isParakeetInstalled, value)) OnPropertyChanged(nameof(ActiveVoiceModelInstalled)); } }
 
     private bool _isParakeetDownloading;
     public bool IsParakeetDownloading { get => _isParakeetDownloading; set => SetField(ref _isParakeetDownloading, value); }
@@ -679,6 +679,15 @@ public sealed class AppState : INotifyPropertyChanged
 
     private string _parakeetStatusNote = string.Empty;
     public string ParakeetStatusNote { get => _parakeetStatusNote; set => SetField(ref _parakeetStatusNote, value); }
+
+    private bool _isCohereModelInstalled;
+    public bool IsCohereModelInstalled { get => _isCohereModelInstalled; set { if (SetField(ref _isCohereModelInstalled, value)) OnPropertyChanged(nameof(ActiveVoiceModelInstalled)); } }
+
+    private bool _isCohereLoadedInRam;
+    public bool IsCohereLoadedInRam { get => _isCohereLoadedInRam; set => SetField(ref _isCohereLoadedInRam, value); }
+
+    private string _cohereStatusNote = string.Empty;
+    public string CohereStatusNote { get => _cohereStatusNote; set => SetField(ref _cohereStatusNote, value); }
 
     private bool _isEarlybirdAvailable;
     public bool IsEarlybirdAvailable
@@ -690,6 +699,8 @@ public sealed class AppState : INotifyPropertyChanged
             OnPropertyChanged(nameof(SttMode));
             OnPropertyChanged(nameof(UsesSystemSpeechForCommands));
             OnPropertyChanged(nameof(NeedsParakeet));
+            OnPropertyChanged(nameof(NeedsCohereModel));
+            OnPropertyChanged(nameof(NeedsSpeechModel));
         }
     }
 
@@ -722,19 +733,36 @@ public sealed class AppState : INotifyPropertyChanged
         }
     }
     private bool _hasCustomKey; public bool HasCustomKey { get => _hasCustomKey; private set => SetField(ref _hasCustomKey, value); }
+    private bool _hasDeepSeekKey;
+    public bool HasDeepSeekKey
+    {
+        get => _hasDeepSeekKey;
+        set
+        {
+            if (SetField(ref _hasDeepSeekKey, value))
+            {
+                OnPropertyChanged(nameof(HasAnyPrimaryKey));
+                OnPropertyChanged(nameof(HasUsablePrimaryProvider));
+            }
+        }
+    }
     private bool _hasJevKey; public bool HasJevKey { get => _hasJevKey; private set => SetField(ref _hasJevKey, value); }
+    private bool _hasJevLocalKey; public bool HasJevLocalKey { get => _hasJevLocalKey; private set => SetField(ref _hasJevLocalKey, value); }
     private bool _hasGeminiDecisionKey; public bool HasGeminiDecisionKey { get => _hasGeminiDecisionKey; private set => SetField(ref _hasGeminiDecisionKey, value); }
 
-    public bool HasAnyPrimaryKey => HasAnthropicKey || HasOpenAIKey || HasOpenRouterKey || HasCustomKey;
+    public bool HasAnyPrimaryKey => HasAnthropicKey || HasOpenAIKey || HasOpenRouterKey || HasCustomKey || HasDeepSeekKey;
 
     public bool HasKeylessLocalCustomEndpoint =>
         !string.IsNullOrWhiteSpace(CustomModelId) &&
         CustomOpenAIClient.ResolvedEndpointUrl(CustomBaseUrl) is { } uri &&
         CustomOpenAIClient.IsLocalEndpoint(uri);
 
-    public bool HasUsablePrimaryProvider => ProviderChoice == LLMProviderChoice.OpenRouter
-        ? HasOpenRouterKey
-        : (HasAnthropicKey || HasOpenAIKey || HasCustomKey || HasKeylessLocalCustomEndpoint);
+    public bool HasUsablePrimaryProvider => ProviderChoice switch
+    {
+        LLMProviderChoice.OpenRouter => HasOpenRouterKey,
+        LLMProviderChoice.DeepSeek => HasDeepSeekKey,
+        _ => HasAnthropicKey || HasOpenAIKey || HasCustomKey || HasKeylessLocalCustomEndpoint
+    };
 
     /// <summary>
     /// Returns true when voice-pack downloads are still missing: Silero speech detection (always on) and, unless
@@ -772,12 +800,25 @@ public sealed class AppState : INotifyPropertyChanged
 
     public bool UsesGoogleHelper => HasGeminiDecisionKey && HelperModel == HelperModelChoice.Google;
     public bool UsesJevHelper => HasJevKey && HelperModel == HelperModelChoice.Jev;
+    /// <summary>The local OneJev helper is chosen. It needs no cloud key: only a local server at <see cref="LocalJevEndpoint"/>.</summary>
+    public bool UsesLocalJevHelper => HelperModel == HelperModelChoice.Local;
 
-    /// <summary>The saved key of <paramref name="helper"/>, if that is the helper model in use.</summary>
+    /// <summary>The saved key of <paramref name="helper"/>, if that is the helper model in use. The local server's key is optional.</summary>
     public string? HelperKey(HelperModelChoice helper) =>
         HelperModel == helper && _secrets.Load(helper.Account()) is { Length: > 0 } key
             ? key
             : null;
+
+    /// <summary>
+    /// The local OneJev/System One endpoint, when that helper is in use and its address is valid (HTTP on this
+    /// computer, or HTTPS anywhere). Null otherwise.
+    /// </summary>
+    public JevAccess? LocalJevAccess()
+    {
+        if (HelperModel != HelperModelChoice.Local) return null;
+        if (!JevAccess.IsUsableLocalEndpoint(LocalJevEndpoint, out _)) return null;
+        return JevAccess.Local(LocalJevEndpoint, HelperKey(HelperModelChoice.Local));
+    }
 
     /// <summary>
     /// Who judges whether a sentence with Benson's name in it was said to Benson: the helper model, or else Jev on
@@ -788,6 +829,7 @@ public sealed class AppState : INotifyPropertyChanged
     {
         if (HelperKey(HelperModelChoice.Google) is { } googleKey) return new NameJudge(GoogleKey: googleKey);
         if (HelperKey(HelperModelChoice.Jev) is { } jevKey) return new NameJudge(JevAccess.TypeSafe(jevKey));
+        if (LocalJevAccess() is { } localAccess) return new NameJudge(Jev: localAccess);
         if (ProviderChoice == LLMProviderChoice.OpenRouter && HasOpenRouterKey &&
             _secrets.Load(SecretAccount.OpenRouter) is { Length: > 0 } openRouterKey)
             return new NameJudge(JevAccess.OpenRouter(openRouterKey));
@@ -800,7 +842,9 @@ public sealed class AppState : INotifyPropertyChanged
         HasAnthropicKey = _secrets.Exists(SecretAccount.Anthropic);
         HasOpenRouterKey = _secrets.Exists(SecretAccount.OpenRouter);
         HasCustomKey = _secrets.Exists(SecretAccount.Custom);
+        HasDeepSeekKey = _secrets.Exists(SecretAccount.DeepSeek);
         HasJevKey = _secrets.Exists(SecretAccount.Jev);
+        HasJevLocalKey = _secrets.Exists(SecretAccount.JevLocal);
         HasGeminiDecisionKey = _secrets.Exists(SecretAccount.GeminiDecision);
         OnPropertyChanged(nameof(HasAnyPrimaryKey));
         OnPropertyChanged(nameof(HasUsablePrimaryProvider));
@@ -1017,6 +1061,37 @@ public sealed class AppState : INotifyPropertyChanged
     }
     public ModelCoordinateSpace CustomCoordinateSpace { get => _settings.CustomCoordinateSpace; set { if (_settings.CustomCoordinateSpace != value) { _settings.CustomCoordinateSpace = value; Persist(); OnPropertyChanged(); } } }
 
+    /// <summary>Official DeepSeek platform model: deepseek-flash (vision) or deepseek-v4-pro (text only).</summary>
+    public string DeepSeekModelId
+    {
+        get => string.IsNullOrWhiteSpace(_settings.DeepSeekModelId) ? DeepSeekCatalog.DefaultModel : _settings.DeepSeekModelId;
+        set
+        {
+            string v = string.IsNullOrWhiteSpace(value) ? DeepSeekCatalog.DefaultModel : value.Trim();
+            if (_settings.DeepSeekModelId != v) { _settings.DeepSeekModelId = v; Persist(); OnPropertyChanged(); }
+        }
+    }
+
+    /// <summary>Where the local OneJev/System One helper server listens (Flide or the local ONNX bridge).</summary>
+    public string LocalJevEndpoint
+    {
+        get => string.IsNullOrWhiteSpace(_settings.LocalJevEndpoint) ? JevAccess.DefaultLocalEndpoint : _settings.LocalJevEndpoint.Trim();
+        set
+        {
+            string v = string.IsNullOrWhiteSpace(value) ? JevAccess.DefaultLocalEndpoint : value.Trim();
+            if (_settings.LocalJevEndpoint != v)
+            {
+                _settings.LocalJevEndpoint = v;
+                Persist();
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(LocalJevEndpointValid));
+            }
+        }
+    }
+
+    /// <summary>True when the saved local helper address is usable: HTTP on this computer, or HTTPS anywhere.</summary>
+    public bool LocalJevEndpointValid => JevAccess.IsUsableLocalEndpoint(_settings.LocalJevEndpoint, out _);
+
     public string OpenRouterModelId
     {
         get => string.IsNullOrWhiteSpace(_settings.OpenRouterModelId) ? OpenRouterCatalog.DefaultModel : _settings.OpenRouterModelId;
@@ -1170,8 +1245,52 @@ public sealed class AppState : INotifyPropertyChanged
     /// </summary>
     public bool UsesSystemSpeechForCommands => SttMode == STTProviderMode.Earlybird && SpeechPlan.UsesSystemEngineForCommands;
 
+    /// <summary>The local transcription engine chosen in Settings: Parakeet (downloaded voice pack) or Cohere Transcribe (a GGUF on disk).</summary>
+    public SttEngineChoice SttEngine
+    {
+        get => _settings.SttEngine;
+        set
+        {
+            if (_settings.SttEngine == value) return;
+            _settings.SttEngine = value;
+            Persist();
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(UsesCohereTranscribe));
+            OnPropertyChanged(nameof(NeedsParakeet));
+            OnPropertyChanged(nameof(NeedsCohereModel));
+            OnPropertyChanged(nameof(NeedsSpeechModel));
+            OnPropertyChanged(nameof(ActiveVoiceModelInstalled));
+        }
+    }
+
+    /// <summary>True when Cohere Transcribe writes commands instead of Parakeet.</summary>
+    public bool UsesCohereTranscribe => SttEngine == SttEngineChoice.CohereTranscribe;
+
+    /// <summary>Path to the Cohere Transcribe 2.0 GGUF, as saved. Empty means look in the usual folders.</summary>
+    public string CohereModelPath
+    {
+        get => _settings.CohereModelPath ?? string.Empty;
+        set
+        {
+            string v = (value ?? string.Empty).Trim();
+            if ((_settings.CohereModelPath ?? string.Empty) == v) return;
+            _settings.CohereModelPath = v;
+            Persist();
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>True when the Parakeet voice pack is part of the voice setup.</summary>
-    public bool NeedsParakeet => SttMode.RequiresParakeet() && !UsesSystemSpeechForCommands;
+    public bool NeedsParakeet => SttMode.RequiresParakeet() && !UsesSystemSpeechForCommands && !UsesCohereTranscribe;
+
+    /// <summary>True when Cohere Transcribe is the command engine and its model is part of the voice setup.</summary>
+    public bool NeedsCohereModel => SttMode.RequiresParakeet() && !UsesSystemSpeechForCommands && UsesCohereTranscribe;
+
+    /// <summary>True when any local speech model (Parakeet or Cohere Transcribe) writes commands.</summary>
+    public bool NeedsSpeechModel => NeedsParakeet || NeedsCohereModel;
+
+    /// <summary>The configured transcription model is on disk and ready (Parakeet pack or Cohere Transcribe GGUF).</summary>
+    public bool ActiveVoiceModelInstalled => UsesCohereTranscribe ? IsCohereModelInstalled : IsParakeetInstalled;
 
     private ParakeetModelChoice _parakeetModelChoice;
     /// <summary>The voice pack Benson uses, picked from the preferred languages (see <see cref="SpeechLanguagePlan"/>). Not a setting.</summary>
@@ -1191,6 +1310,8 @@ public sealed class AppState : INotifyPropertyChanged
         OnPropertyChanged(nameof(SystemSpeechLanguages));
         OnPropertyChanged(nameof(UsesSystemSpeechForCommands));
         OnPropertyChanged(nameof(NeedsParakeet));
+        OnPropertyChanged(nameof(NeedsCohereModel));
+        OnPropertyChanged(nameof(NeedsSpeechModel));
         RefreshParakeetModelChoice();
     }
 

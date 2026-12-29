@@ -220,7 +220,9 @@ public static partial class DiagnosticsReport
         string? customBaseUrl,
         string? customModelId,
         string? anthropicModelId = null,
-        string? openAIModelId = null)
+        string? openAIModelId = null,
+        bool hasDeepSeekKey = false,
+        string? deepSeekModelId = null)
     {
         return DiagnoseProvider(
             providerChoice,
@@ -232,7 +234,9 @@ public static partial class DiagnosticsReport
             customBaseUrl,
             customModelId,
             anthropicModelId,
-            openAIModelId).Summary;
+            openAIModelId,
+            hasDeepSeekKey,
+            deepSeekModelId).Summary;
     }
 
     /// <summary>
@@ -249,7 +253,9 @@ public static partial class DiagnosticsReport
         string? customBaseUrl,
         string? customModelId,
         string? anthropicModelId = null,
-        string? openAIModelId = null)
+        string? openAIModelId = null,
+        bool hasDeepSeekKey = false,
+        string? deepSeekModelId = null)
     {
         switch (providerChoice)
         {
@@ -263,6 +269,26 @@ public static partial class DiagnosticsReport
                         false,
                         "missing key",
                         "Add an Anthropic API key in Settings to get started.");
+
+            case LLMProviderChoice.DeepSeek:
+            {
+                if (!hasDeepSeekKey)
+                {
+                    return new ProviderDiagnosticStatus(
+                        false,
+                        "missing key",
+                        "Add a DeepSeek API key in Settings to get started.");
+                }
+                string dsModel = (deepSeekModelId ?? string.Empty).Trim();
+                if (dsModel.Length == 0)
+                {
+                    return new ProviderDiagnosticStatus(
+                        false,
+                        "missing model",
+                        "Choose a DeepSeek model in Settings.");
+                }
+                return new ProviderDiagnosticStatus(true, $"ready ({dsModel})");
+            }
 
             case LLMProviderChoice.OpenAI:
                 return hasOpenAIKey
@@ -352,7 +378,9 @@ public static partial class DiagnosticsReport
         bool hasCustomKey,
         string? openRouterModelId = OpenRouterCatalog.DefaultModel,
         string? customBaseUrl = null,
-        string? customModelId = null)
+        string? customModelId = null,
+        bool hasDeepSeekKey = false,
+        string? deepSeekModelId = null)
     {
         return !DiagnoseProvider(
             providerChoice,
@@ -362,7 +390,9 @@ public static partial class DiagnosticsReport
             hasCustomKey,
             openRouterModelId,
             customBaseUrl,
-            customModelId).IsReady;
+            customModelId,
+            hasDeepSeekKey: hasDeepSeekKey,
+            deepSeekModelId: deepSeekModelId).IsReady;
     }
 
     /// <summary>
@@ -377,16 +407,20 @@ public static partial class DiagnosticsReport
         string? customBaseUrl,
         string? customModelId,
         bool hasAccessibility = true,
-        bool hasScreenRecording = true)
+        bool hasScreenRecording = true,
+        bool hasDeepSeekKey = false)
     {
         bool hasLocalCustomEndpoint = providerChoice == LLMProviderChoice.Custom
             && !string.IsNullOrWhiteSpace(customModelId)
             && CustomOpenAIClient.ResolvedEndpointUrl(customBaseUrl ?? string.Empty) is { } uri
             && CustomOpenAIClient.IsLocalEndpoint(uri);
 
-        bool hasConfiguredProvider = providerChoice == LLMProviderChoice.OpenRouter
-            ? hasOpenRouterKey
-            : hasAnthropicKey || hasOpenAIKey || hasCustomKey || hasLocalCustomEndpoint;
+        bool hasConfiguredProvider = providerChoice switch
+        {
+            LLMProviderChoice.OpenRouter => hasOpenRouterKey,
+            LLMProviderChoice.DeepSeek => hasDeepSeekKey,
+            _ => hasAnthropicKey || hasOpenAIKey || hasCustomKey || hasLocalCustomEndpoint
+        };
 
         return !hasConfiguredProvider || !hasAccessibility || !hasScreenRecording;
     }

@@ -1,0 +1,13 @@
+onejev1.6-0.8b-onnx-int8 (OneJev1.6-0.8B int8 ONNX package)
+Copyright 2026 Altertable (packaging, ONNX export, CPU inference code)
+
+This package contains a derivative (ONNX export of the text decoder with int8 projections, no further training) of
+OneJev1.6-0.8B — https://huggingface.co/OmniJev/OneJev1.6-0.8B — by the OmniJev Team, licensed under the Apache
+License, Version 2.0. The weights are OneJev1.6-0.8B's, unchanged except for int8 storage of the 96 decoder
+projections (one scale per output column) and fp16 storage of the token embedding. The vision tower is not included.
+OneJev1.6-0.8B is itself fine-tuned from Qwen/Qwen3.5-0.8B (Apache-2.0).
+model/tokenizer.json is copied unmodified from OneJev1.6-0.8B (Apache-2.0).
+The prompt and readout in onejev_onnx.py are a port of flide_onejev 0.1.7 (https://github.com/OmniJev/Flide, Apache-2.0).
+
+Modifications by Altertable: ONNX export of the text decoder and the letter rows of the output head, int8 / fp16
+weight storage, and a torch-free inference module (onejev_onnx.py, example.py).

@@ -62,6 +62,7 @@ public static class ErrorPresenter
         LLMProviderChoice.Anthropic or LLMProviderChoice.Auto => "Anthropic",
         LLMProviderChoice.OpenAI => "OpenAI",
         LLMProviderChoice.OpenRouter => "OpenRouter",
+        LLMProviderChoice.DeepSeek => "DeepSeek",
         LLMProviderChoice.Custom => "custom endpoint",
         _ => "model provider"
     };
@@ -71,6 +72,7 @@ public static class ErrorPresenter
         LLMProviderChoice.Anthropic or LLMProviderChoice.Auto => "https://console.anthropic.com/settings/billing",
         LLMProviderChoice.OpenAI => "https://platform.openai.com/settings/organization/billing/overview",
         LLMProviderChoice.OpenRouter => "https://openrouter.ai/credits",
+        LLMProviderChoice.DeepSeek => DeepSeekCatalog.BillingUrl,
         LLMProviderChoice.Custom => null,
         _ => null
     };
@@ -423,6 +425,7 @@ public sealed record ApiKeyValidationTarget(LLMProviderChoice Provider, string? 
     public static ApiKeyValidationTarget Anthropic { get; } = new(LLMProviderChoice.Anthropic);
     public static ApiKeyValidationTarget OpenAI { get; } = new(LLMProviderChoice.OpenAI);
     public static ApiKeyValidationTarget OpenRouter { get; } = new(LLMProviderChoice.OpenRouter);
+    public static ApiKeyValidationTarget DeepSeek { get; } = new(LLMProviderChoice.DeepSeek);
     public static ApiKeyValidationTarget Custom(string baseUrl) => new(LLMProviderChoice.Custom, baseUrl);
 }
 
@@ -465,6 +468,12 @@ public static class ApiKeyValidator
                 req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {trimmedKey}");
                 req.Headers.TryAddWithoutValidation("X-Title", OpenRouterCatalog.AppTitle);
                 req.Headers.TryAddWithoutValidation("HTTP-Referer", OpenRouterCatalog.AppReferer);
+                break;
+
+            case LLMProviderChoice.DeepSeek:
+                // GET /models is read-only and lists the official platform's models (deepseek-flash, deepseek-v4-pro).
+                req = new HttpRequestMessage(HttpMethod.Get, DeepSeekCatalog.ModelsUrl);
+                req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {trimmedKey}");
                 break;
 
             case LLMProviderChoice.Custom:

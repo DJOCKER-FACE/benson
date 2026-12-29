@@ -245,6 +245,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             or nameof(AppState.HasOpenAIKey)
             or nameof(AppState.HasOpenRouterKey)
             or nameof(AppState.HasAnthropicKey)
+            or nameof(AppState.HasDeepSeekKey)
             or nameof(AppState.Permissions)))
         {
             return;
@@ -451,17 +452,16 @@ internal sealed class OnboardingWindow : Wpf.Window
             "Connect a model",
             "Recommended: OpenRouter with DeepSeek V4.1 Flash. Local models are experimental."));
 
-        // Segmented control (OpenRouter | Anthropic | OpenAI | Local)
+        // Segmented control (OpenRouter | Anthropic | OpenAI | DeepSeek | Local)
         var segGrid = new WpfControls.Grid();
-        segGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
-        segGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
-        segGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
-        segGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+        for (int c = 0; c < 5; c++)
+            segGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
         var options = new[]
         {
             (Choice: LLMProviderChoice.OpenRouter, Label: "OpenRouter"),
             (Choice: LLMProviderChoice.Anthropic, Label: "Anthropic"),
             (Choice: LLMProviderChoice.OpenAI, Label: "OpenAI"),
+            (Choice: LLMProviderChoice.DeepSeek, Label: "DeepSeek"),
             (Choice: LLMProviderChoice.Custom, Label: "Local")
         };
         for (int i = 0; i < options.Length; i++)
@@ -487,9 +487,10 @@ internal sealed class OnboardingWindow : Wpf.Window
                 hoverBackground: active ? SegmentActiveBrush : WpfHelpers.HexBrush("#18FFFFFF"),
                 foreground: active ? WpfHelpers.WhiteBrush : WpfHelpers.TextSecondaryBrush,
                 borderBrush: WpfHelpers.TransparentBrush,
-                fontSize: 11.5,
+                fontSize: 10.8,
                 fontWeight: active ? Wpf.FontWeights.SemiBold : Wpf.FontWeights.Medium);
             btn.Height = 30;
+            btn.Padding = new Wpf.Thickness(1, 5, 1, 5);
             WpfControls.Grid.SetColumn(btn, i);
             segGrid.Children.Add(btn);
             _providerTabBtns.Add(btn);
@@ -530,6 +531,7 @@ internal sealed class OnboardingWindow : Wpf.Window
                 LLMProviderChoice.Anthropic => "Anthropic",
                 LLMProviderChoice.OpenAI => "OpenAI",
                 LLMProviderChoice.OpenRouter => "OpenRouter",
+                LLMProviderChoice.DeepSeek => "DeepSeek",
                 _ => "Provider"
             };
             string ph = _provider switch
@@ -537,6 +539,7 @@ internal sealed class OnboardingWindow : Wpf.Window
                 LLMProviderChoice.Anthropic => "sk-ant-api03-...",
                 LLMProviderChoice.OpenAI => "sk-proj-...",
                 LLMProviderChoice.OpenRouter => "sk-or-v1-...",
+                LLMProviderChoice.DeepSeek => "sk-...",
                 _ => "API key"
             };
             string hint = _provider switch
@@ -544,6 +547,7 @@ internal sealed class OnboardingWindow : Wpf.Window
                 LLMProviderChoice.Anthropic => "Uses Claude Haiku 5.5.",
                 LLMProviderChoice.OpenAI => "Uses GPT-6 Luna.",
                 LLMProviderChoice.OpenRouter => $"Uses {OpenRouterCatalog.DisplayName(_state.OpenRouterModelId)}. Change models anytime in Settings.",
+                LLMProviderChoice.DeepSeek => "Official DeepSeek platform (api.deepseek.com). Uses deepseek-flash, which reads screenshots. Change models anytime in Settings.",
                 _ => string.Empty
             };
 
@@ -740,6 +744,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             LLMProviderChoice.Anthropic => _state.HasAnthropicKey,
             LLMProviderChoice.OpenAI => _state.HasOpenAIKey,
             LLMProviderChoice.OpenRouter => _state.HasOpenRouterKey,
+            LLMProviderChoice.DeepSeek => _state.HasDeepSeekKey,
             LLMProviderChoice.Custom =>
                 !string.IsNullOrWhiteSpace(_localModel) &&
                 CustomOpenAIClient.ResolvedEndpointUrl(_localUrl) is { } uri &&
@@ -752,7 +757,7 @@ internal sealed class OnboardingWindow : Wpf.Window
     {
         if (_isValidatingKey) return;
 
-        if (_provider is LLMProviderChoice.Anthropic or LLMProviderChoice.OpenAI or LLMProviderChoice.OpenRouter)
+        if (_provider is LLMProviderChoice.Anthropic or LLMProviderChoice.OpenAI or LLMProviderChoice.OpenRouter or LLMProviderChoice.DeepSeek)
         {
             string trimmed = (_providerKeyBox?.Password ?? _pendingApiKey).Trim();
             if (trimmed.Length == 0)
@@ -801,6 +806,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             LLMProviderChoice.Anthropic => ApiKeyValidationTarget.Anthropic,
             LLMProviderChoice.OpenAI => ApiKeyValidationTarget.OpenAI,
             LLMProviderChoice.OpenRouter => ApiKeyValidationTarget.OpenRouter,
+            LLMProviderChoice.DeepSeek => ApiKeyValidationTarget.DeepSeek,
             _ => ApiKeyValidationTarget.Anthropic
         };
 
@@ -860,6 +866,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             LLMProviderChoice.Anthropic => SecretAccount.Anthropic,
             LLMProviderChoice.OpenAI => SecretAccount.OpenAI,
             LLMProviderChoice.OpenRouter => SecretAccount.OpenRouter,
+            LLMProviderChoice.DeepSeek => SecretAccount.DeepSeek,
             _ => SecretAccount.Anthropic
         };
 

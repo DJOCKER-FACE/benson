@@ -871,8 +871,11 @@ public sealed partial class JarvisOrchestrator
         string words = NameOf(step);
         if (words.Length == 0) return StepTarget.Missing("missing `target`");
         if (await LabelInPictureAsync(run, words, step.Near, run.IsFirst, ct).ConfigureAwait(false) is { } hit) return StepTarget.Of(new FoundControl(null) { InPicture = hit });
-        if (run.Frame is { } frame && _state.HelperKey(HelperModelChoice.Jev) is { } key &&
-            await JevClient.Shared.LocateUIElementBoxAsync(words, frame.JpegData, key, ct).ConfigureAwait(false) is { } box)
+        JevAccess? boxAccess = _state.HelperKey(HelperModelChoice.Jev) is { } key
+            ? JevAccess.TypeSafe(key)
+            : _state.LocalJevAccess();
+        if (run.Frame is { } frame && boxAccess is { } access &&
+            await JevClient.Shared.LocateUIElementBoxAsync(words, frame.JpegData, access, ct).ConfigureAwait(false) is { } box)
         {
             _state.JevCallsCount++;
             var at = frame.ToLogicalPoint(box.NormalizedCenter.X * frame.EncodedSize.Width, box.NormalizedCenter.Y * frame.EncodedSize.Height);

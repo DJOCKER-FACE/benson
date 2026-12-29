@@ -93,6 +93,10 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
     private WpfControls.TextBlock? _signInNote;
     private readonly WpfControls.StackPanel _customKeyCardPanel;
     private readonly KeyRowControls _customKeyCardRow;
+    private readonly WpfControls.StackPanel _deepSeekPanel;
+    private readonly KeyRowControls _deepSeekKeyRow;
+    private readonly WpfControls.TextBlock _deepSeekNoteText;
+    private readonly Dictionary<string, WpfControls.Button> _deepSeekModelButtons = [];
     private readonly WpfControls.Border _providerReadinessBanner;
     private readonly WpfControls.TextBlock _providerReadinessText;
     private readonly WpfControls.TextBlock _providerCompatNote;
@@ -112,6 +116,9 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
     private readonly WpfControls.Button _addVoicePackBtn;
     private readonly WpfControls.Button _removeParakeetBtn;
     private readonly WpfControls.TextBlock _parakeetNoteText;
+    private readonly Dictionary<SttEngineChoice, WpfControls.Button> _sttEngineButtons = [];
+    private readonly WpfControls.Grid _cohereModelRow;
+    private readonly WpfControls.TextBox _cohereModelBox;
     private WpfControls.ComboBox? _voiceCombo;
     private WpfControls.ComboBox? _voiceSpeedCombo;
     private WpfControls.Grid? _voiceSpeedRow;
@@ -198,6 +205,8 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
     private readonly Dictionary<HelperModelChoice, KeyRowControls> _helperKeyRows = [];
     private readonly WpfControls.TextBlock _helperDetailText;
     private readonly WpfControls.TextBlock _helperNoteText;
+    private readonly WpfControls.Grid _localJevEndpointRow;
+    private readonly WpfControls.TextBox _localJevEndpointBox;
     private readonly WpfControls.Button _copyMcpBtn;
 
     private readonly string _versionString;
@@ -308,8 +317,10 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             out _anthropicKeyRow, out _openAIKeyRow,
             out _openRouterPanel, out _openRouterKeyRow, out _openRouterPicker,
             out _customKeyCardPanel, out _customKeyCardRow,
+            out _deepSeekPanel, out _deepSeekKeyRow, out _deepSeekNoteText,
             out _providerReadinessBanner, out _providerReadinessText,
-            out _providerCompatNote, out _keyStatusNote, out _helperDetailText, out _helperNoteText, out _effortNoteText);
+            out _providerCompatNote, out _keyStatusNote, out _helperDetailText, out _helperNoteText,
+            out _localJevEndpointRow, out _localJevEndpointBox, out _effortNoteText);
         apiCard.Margin = new Wpf.Thickness(0, 0, 0, 10);
         contentStack.Children.Add(apiCard);
 
@@ -318,6 +329,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             out _wakeWordBox, out _micIcon, out _micBar, out _lastHeardText,
             out _micDeviceCombo, out _micFailureBanner, out _micFailureText,
             out _speechStatusText, out _addVoicePackBtn, out _removeParakeetBtn, out _parakeetNoteText,
+            out _cohereModelRow, out _cohereModelBox,
             out _voicePreviewBtn, out _voiceNoteText);
         listeningCard.Margin = new Wpf.Thickness(0, 0, 0, 10);
         contentStack.Children.Add(listeningCard);
@@ -516,6 +528,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         _openAIKeyRow.Box.Clear();
         _openRouterKeyRow.Box.Clear();
         _customKeyCardRow.Box.Clear();
+        _deepSeekKeyRow.Box.Clear();
         foreach (var row in _helperKeyRows.Values) row.Box.Clear();
     }
 
@@ -616,6 +629,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             _openAIKeyRow.Row.Visibility = provider == LLMProviderChoice.OpenAI ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
             _openRouterPanel.Visibility = provider == LLMProviderChoice.OpenRouter ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
             _customKeyCardPanel.Visibility = provider == LLMProviderChoice.Custom ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+            _deepSeekPanel.Visibility = provider == LLMProviderChoice.DeepSeek ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
 
             if (provider == LLMProviderChoice.OpenRouter)
             {
@@ -637,6 +651,23 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
                 _modelBadge.Background = WpfHelpers.HexBrush("#18FFFFFF");
                 _providerCompatNote.Foreground = WpfHelpers.TextMutedBrush;
                 _providerCompatNote.Text = "Recommended: OpenRouter with DeepSeek V4.1 Flash.";
+                _providerCompatNote.Visibility = Wpf.Visibility.Visible;
+            }
+            else if (provider == LLMProviderChoice.DeepSeek)
+            {
+                string dsModel = DeepSeekCatalog.DisplayName(_appState.DeepSeekModelId);
+                _modelBadgeText.Text = dsModel;
+                _modelBadge.Background = WpfHelpers.HexBrush("#18FFFFFF");
+                if (DeepSeekCatalog.IsTextOnly(dsModel))
+                {
+                    _providerCompatNote.Foreground = WpfHelpers.AccentAmberBrush;
+                    _providerCompatNote.Text = "deepseek-v4-pro is text-only and cannot read screenshots. Pick deepseek-flash for screen tasks.";
+                }
+                else
+                {
+                    _providerCompatNote.Foreground = WpfHelpers.TextMutedBrush;
+                    _providerCompatNote.Text = "Official DeepSeek platform API (api.deepseek.com). deepseek-flash reads screenshots and calls tools.";
+                }
                 _providerCompatNote.Visibility = Wpf.Visibility.Visible;
             }
             else if (provider == LLMProviderChoice.OpenRouter)
@@ -695,7 +726,9 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
                 _appState.CustomBaseUrl,
                 _appState.CustomModelId,
                 _appState.AnthropicFastModel,
-                _appState.OpenAIFastModel);
+                _appState.OpenAIFastModel,
+                _appState.HasDeepSeekKey,
+                _appState.DeepSeekModelId);
             if (!providerDiag.IsReady && !string.IsNullOrWhiteSpace(providerDiag.ProblemMessage))
             {
                 _providerReadinessText.Text = providerDiag.ProblemMessage;
@@ -711,15 +744,32 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             UpdateKeyRow(_openRouterKeyRow, _appState.HasOpenRouterKey, "sk-or-v1-...");
             SyncSignIn();
             UpdateKeyRow(_customKeyCardRow, _appState.HasCustomKey, "Optional for localhost Ollama");
+            UpdateKeyRow(_deepSeekKeyRow, _appState.HasDeepSeekKey, "sk-...");
+            foreach (var (option, btn) in _deepSeekModelButtons)
+                ApplySegmentStyle(btn, string.Equals(option, _appState.DeepSeekModelId, StringComparison.OrdinalIgnoreCase));
+            _deepSeekNoteText.Text = DeepSeekCatalog.IsTextOnly(_appState.DeepSeekModelId)
+                ? "deepseek-v4-pro is text-only: it cannot read screenshots. deepseek-flash is DeepSeek V4.1 Flash with vision."
+                : "deepseek-flash is DeepSeek V4.1 Flash: reads screenshots, calls tools and costs $0.15 / 1M input tokens off-peak. Thinking is off so multi-turn tool calls stay reliable.";
             var helper = _appState.HelperModel;
             foreach (var (choice, row) in _helperKeyRows)
             {
                 ApplySegmentStyle(_helperButtons[choice], choice == helper);
                 row.Row.Visibility = choice == helper ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
-                UpdateKeyRow(row, choice == HelperModelChoice.Jev ? _appState.HasJevKey : _appState.HasGeminiDecisionKey, choice.KeyName());
+                bool saved = choice switch
+                {
+                    HelperModelChoice.Jev => _appState.HasJevKey,
+                    HelperModelChoice.Local => _appState.HasJevLocalKey,
+                    _ => _appState.HasGeminiDecisionKey
+                };
+                UpdateKeyRow(row, saved, choice.KeyName());
             }
+            _localJevEndpointRow.Visibility = helper == HelperModelChoice.Local ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+            if (!_localJevEndpointBox.IsKeyboardFocusWithin && _localJevEndpointBox.Text != _appState.LocalJevEndpoint)
+                _localJevEndpointBox.Text = _appState.LocalJevEndpoint;
             _helperDetailText.Text = HelperModels.Detail(provider);
-            _helperNoteText.Text = helper.Note();
+            _helperNoteText.Text = helper == HelperModelChoice.Local && !_appState.LocalJevEndpointValid
+                ? "The server URL must be http:// on this computer (127.0.0.1 or localhost) or https:// anywhere."
+                : helper.Note();
 
             // Effort: Fast, Balanced or Thorough.
             var effort = _appState.ReasoningEffort.Folded();
@@ -876,8 +926,15 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         var pkChoice = _appState.ParakeetModelChoice;
         string pkName = pkChoice.ShortName();
         string pkSize = pkChoice.ApproxDownloadLabel();
+        bool usesCohere = _appState.UsesCohereTranscribe;
         bool downloading = _appState.IsParakeetDownloading || _appState.IsSileroVadDownloading;
         bool needsPack = AppState.NeedsVoicePack(_appState.NeedsParakeet, _appState.IsParakeetInstalled, _appState.IsSileroVadInstalled);
+
+        foreach (var (choice, btn) in _sttEngineButtons)
+            ApplySegmentStyle(btn, choice == _appState.SttEngine);
+        _cohereModelRow.Visibility = usesCohere ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+        if (!_cohereModelBox.IsKeyboardFocusWithin && _cohereModelBox.Text != _appState.CohereModelPath)
+            _cohereModelBox.Text = _appState.CohereModelPath;
 
         if (_appState.SttMode == STTProviderMode.WindowsLocal)
         {
@@ -888,6 +945,24 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         {
             _speechStatusText.Text = $"Earlybird hears \"{_appState.WakeWord}\"; Windows Speech writes {LanguageName(_appState.SpeechPlan.PrimaryLanguageTag)} commands ($0 offline)";
             _speechStatusText.Foreground = WpfHelpers.AccentGreenBrush;
+        }
+        else if (usesCohere)
+        {
+            if (_appState.IsCohereLoadedInRam)
+            {
+                _speechStatusText.Text = "Earlybird + Cohere Transcribe loaded ($0 offline)";
+                _speechStatusText.Foreground = WpfHelpers.AccentGreenBrush;
+            }
+            else if (_appState.IsCohereModelInstalled)
+            {
+                _speechStatusText.Text = "Earlybird + Cohere Transcribe ready ($0 offline)";
+                _speechStatusText.Foreground = WpfHelpers.AccentGreenBrush;
+            }
+            else
+            {
+                _speechStatusText.Text = "Earlybird ready. Cohere Transcribe model not found: choose a Cohere Transcribe 2.0 GGUF file.";
+                _speechStatusText.Foreground = WpfHelpers.AccentAmberBrush;
+            }
         }
         else if (downloading)
         {
@@ -909,13 +984,14 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             _speechStatusText.Foreground = WpfHelpers.AccentBlueBrush;
         }
 
-        _addVoicePackBtn.Visibility = needsPack ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+        _addVoicePackBtn.Visibility = !usesCohere && needsPack ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
         _addVoicePackBtn.IsEnabled = !downloading;
-        _removeParakeetBtn.Visibility = _appState.IsParakeetInstalled && !_appState.IsParakeetDownloading ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
-        _parakeetNoteText.Visibility = !string.IsNullOrWhiteSpace(_appState.ParakeetStatusNote) && !downloading
+        _removeParakeetBtn.Visibility = !usesCohere && _appState.IsParakeetInstalled && !_appState.IsParakeetDownloading ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
+        string note = usesCohere ? _appState.CohereStatusNote : _appState.ParakeetStatusNote;
+        _parakeetNoteText.Visibility = !string.IsNullOrWhiteSpace(note) && !downloading
             ? Wpf.Visibility.Visible
             : Wpf.Visibility.Collapsed;
-        _parakeetNoteText.Text = _appState.ParakeetStatusNote;
+        _parakeetNoteText.Text = note;
     }
 
     private static string LanguageName(string tag)
@@ -1152,24 +1228,30 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         out OpenRouterModelPickerControl openRouterPicker,
         out WpfControls.StackPanel customPanel,
         out KeyRowControls customRow,
+        out WpfControls.StackPanel deepSeekPanel,
+        out KeyRowControls deepSeekRow,
+        out WpfControls.TextBlock deepSeekNote,
         out WpfControls.Border providerReadinessBanner,
         out WpfControls.TextBlock providerReadinessText,
         out WpfControls.TextBlock providerCompatNote,
         out WpfControls.TextBlock keyNote,
         out WpfControls.TextBlock helperDetail,
         out WpfControls.TextBlock helperNote,
+        out WpfControls.Grid localJevEndpointRow,
+        out WpfControls.TextBox localJevEndpointBox,
         out WpfControls.TextBlock effortNote)
     {
         var stack = new WpfControls.StackPanel { Orientation = WpfControls.Orientation.Vertical };
 
-        // Provider segmented selector (3 main options: Anthropic | OpenAI | OpenRouter; Custom lives in Advanced)
+        // Provider segmented selector (Anthropic | OpenAI | OpenRouter | DeepSeek; Custom lives in Advanced)
         var segWrap = MakeSegmentedContainer();
         var segGrid = (WpfControls.Grid)segWrap.Child;
         var providers = new[]
         {
             (LLMProviderChoice.Anthropic, "Anthropic"),
             (LLMProviderChoice.OpenAI, "OpenAI"),
-            (LLMProviderChoice.OpenRouter, "OpenRouter")
+            (LLMProviderChoice.OpenRouter, "OpenRouter"),
+            (LLMProviderChoice.DeepSeek, "DeepSeek")
         };
         for (int i = 0; i < providers.Length; i++)
         {
@@ -1278,9 +1360,74 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             Margin = new Wpf.Thickness(0, 4, 0, 0)
         });
 
+        // Official DeepSeek platform: its own key and a model picker. The endpoint is fixed to api.deepseek.com.
+        deepSeekRow = BuildKeyRow("DeepSeek", SecretAccount.DeepSeek, "DeepSeek");
+        deepSeekPanel = new WpfControls.StackPanel { Orientation = WpfControls.Orientation.Vertical };
+        deepSeekPanel.Children.Add(deepSeekRow.Row);
+        var deepSeekLinkRow = new WpfControls.StackPanel
+        {
+            Orientation = WpfControls.Orientation.Horizontal,
+            Margin = new Wpf.Thickness(78, 3, 0, 7)
+        };
+        deepSeekLinkRow.Children.Add(WpfHelpers.MakeModernButton(
+            content: "Get a DeepSeek key \u2197",
+            onClick: () => OpenExternalUrl(DeepSeekCatalog.KeysUrl),
+            cornerRadius: 5,
+            padding: new Wpf.Thickness(4, 1, 4, 1),
+            background: WpfHelpers.TransparentBrush,
+            hoverBackground: WpfHelpers.HexBrush("#16FFFFFF"),
+            pressedBackground: WpfHelpers.HexBrush("#24FFFFFF"),
+            foreground: WpfHelpers.AccentBlueBrush,
+            borderBrush: WpfHelpers.TransparentBrush,
+            borderThickness: 0,
+            fontSize: 10.5,
+            fontWeight: Wpf.FontWeights.Medium,
+            toolTip: "Open the DeepSeek platform API keys page in your browser"));
+        deepSeekPanel.Children.Add(deepSeekLinkRow);
+
+        var dsModelRow = new WpfControls.Grid { Margin = new Wpf.Thickness(0, 0, 0, 2) };
+        dsModelRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(78) });
+        dsModelRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+        dsModelRow.Children.Add(new WpfControls.TextBlock
+        {
+            Text = "Model",
+            FontSize = 11.5,
+            Foreground = WpfHelpers.TextPrimaryBrush,
+            VerticalAlignment = Wpf.VerticalAlignment.Center
+        });
+        var dsModelWrap = MakeSegmentedContainer();
+        var dsModelGrid = (WpfControls.Grid)dsModelWrap.Child;
+        for (int i = 0; i < DeepSeekCatalog.Models.Count; i++)
+        {
+            var option = DeepSeekCatalog.Models[i];
+            dsModelGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+            var optionId = option.Id;
+            var btn = MakeSegmentButton(option.Id, () =>
+            {
+                CancelKeyValidation(clearStatus: true);
+                _appState.DeepSeekModelId = optionId;
+            }, fontSize: 10.5);
+            WpfControls.Grid.SetColumn(btn, i);
+            dsModelGrid.Children.Add(btn);
+            _deepSeekModelButtons[option.Id] = btn;
+        }
+        WpfControls.Grid.SetColumn(dsModelWrap, 1);
+        dsModelRow.Children.Add(dsModelWrap);
+        deepSeekPanel.Children.Add(dsModelRow);
+
+        deepSeekNote = new WpfControls.TextBlock
+        {
+            FontSize = 10,
+            Foreground = WpfHelpers.TextMutedBrush,
+            TextWrapping = Wpf.TextWrapping.Wrap,
+            Margin = new Wpf.Thickness(0, 4, 0, 0)
+        };
+        deepSeekPanel.Children.Add(deepSeekNote);
+
         stack.Children.Add(anthropicRow.Row);
         stack.Children.Add(openAIRow.Row);
         stack.Children.Add(openRouterPanel);
+        stack.Children.Add(deepSeekPanel);
         stack.Children.Add(customPanel);
 
         providerReadinessText = new WpfControls.TextBlock
@@ -1359,6 +1506,14 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             stack.Children.Add(row.Row);
             _helperKeyRows[choice] = row;
         }
+        // Where the local OneJev server listens. Shown only while "OneJev (local)" is the helper model.
+        (localJevEndpointRow, localJevEndpointBox) = MakeLabeledTextField(
+            "Server URL",
+            JevAccess.DefaultLocalEndpoint,
+            _appState.LocalJevEndpoint,
+            v => { if (!_isSyncing) _appState.LocalJevEndpoint = v; });
+        localJevEndpointRow.Margin = new Wpf.Thickness(0, 6, 0, 0);
+        stack.Children.Add(localJevEndpointRow);
         helperNote = new WpfControls.TextBlock
         {
             FontSize = 10,
@@ -1422,6 +1577,8 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         out WpfControls.Button addVoicePackBtn,
         out WpfControls.Button removeParakeetBtn,
         out WpfControls.TextBlock parakeetNote,
+        out WpfControls.Grid cohereModelRow,
+        out WpfControls.TextBox cohereModelBox,
         out WpfControls.Button voicePreviewBtn,
         out WpfControls.TextBlock voiceNote)
     {
@@ -1560,6 +1717,90 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         micFailureBanner.Margin = new Wpf.Thickness(0, 0, 0, 7);
         micFailureBanner.Visibility = Wpf.Visibility.Collapsed;
         stack.Children.Add(micFailureBanner);
+
+        // Transcription engine: Parakeet (voice pack) or Cohere Transcribe (a GGUF on disk).
+        var engineRow = new WpfControls.Grid { Margin = new Wpf.Thickness(0, 0, 0, 6) };
+        engineRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(88) });
+        engineRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+        engineRow.Children.Add(new WpfControls.TextBlock
+        {
+            Text = "Transcription",
+            FontSize = 11.5,
+            VerticalAlignment = Wpf.VerticalAlignment.Center
+        });
+        var engineWrap = MakeSegmentedContainer();
+        var engineGrid = (WpfControls.Grid)engineWrap.Child;
+        var engines = new[] { SttEngineChoice.Parakeet, SttEngineChoice.CohereTranscribe };
+        for (int i = 0; i < engines.Length; i++)
+        {
+            engineGrid.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+            var engineChoice = engines[i];
+            var btn = MakeSegmentButton(engineChoice.DisplayName(), () =>
+            {
+                if (_appState.SttEngine != engineChoice) _appState.SttEngine = engineChoice;
+            }, fontSize: 10.5);
+            WpfControls.Grid.SetColumn(btn, i);
+            engineGrid.Children.Add(btn);
+            _sttEngineButtons[engineChoice] = btn;
+        }
+        WpfControls.Grid.SetColumn(engineWrap, 1);
+        engineRow.Children.Add(engineWrap);
+        engineRow.ToolTip = "Parakeet uses the downloaded voice pack. Cohere Transcribe runs a Cohere Transcribe 2.0 GGUF file you already have, on this computer.";
+        stack.Children.Add(engineRow);
+
+        // Cohere Transcribe GGUF path (shown while Cohere Transcribe is selected).
+        cohereModelRow = new WpfControls.Grid { Margin = new Wpf.Thickness(0, 0, 0, 6) };
+        cohereModelRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(88) });
+        cohereModelRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+        cohereModelRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = Wpf.GridLength.Auto });
+        cohereModelRow.Children.Add(new WpfControls.TextBlock
+        {
+            Text = "Cohere model",
+            FontSize = 11,
+            Foreground = WpfHelpers.TextSecondaryBrush,
+            VerticalAlignment = Wpf.VerticalAlignment.Center
+        });
+        var (cohereCont, cohereTb, _) = WpfHelpers.MakeDarkTextBox("cohere-transcribe-2.0-Q4_K_M.gguf", _appState.CohereModelPath, fontSize: 10.2);
+        cohereModelBox = cohereTb;
+        void CommitCoherePath()
+        {
+            string v = (cohereTb.Text ?? string.Empty).Trim();
+            if (_appState.CohereModelPath != v) _appState.CohereModelPath = v;
+        }
+        cohereTb.LostKeyboardFocus += (_, _) => CommitCoherePath();
+        cohereTb.KeyDown += (_, e) => { if (e.Key == WpfInput.Key.Enter) { CommitCoherePath(); e.Handled = true; } };
+        WpfControls.Grid.SetColumn(cohereCont, 1);
+        cohereModelRow.Children.Add(cohereCont);
+        var browseCohereBtn = WpfHelpers.MakeModernButton(
+            content: "Browse\u2026",
+            onClick: () =>
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Choose a Cohere Transcribe 2.0 GGUF model",
+                    Filter = "Cohere Transcribe GGUF (*.gguf)|*.gguf|All files (*.*)|*.*",
+                    CheckFileExists = true,
+                    Multiselect = false
+                };
+                try
+                {
+                    if (File.Exists(_appState.CohereModelPath))
+                        dialog.InitialDirectory = Path.GetDirectoryName(_appState.CohereModelPath);
+                }
+                catch { }
+                if (dialog.ShowDialog() == true)
+                {
+                    _appState.CohereModelPath = dialog.FileName;
+                    cohereTb.Text = dialog.FileName;
+                }
+            },
+            cornerRadius: 6,
+            padding: new Wpf.Thickness(7, 2.5, 7, 2.5),
+            fontSize: 10.2);
+        browseCohereBtn.Margin = new Wpf.Thickness(5, 0, 0, 0);
+        WpfControls.Grid.SetColumn(browseCohereBtn, 2);
+        cohereModelRow.Children.Add(browseCohereBtn);
+        stack.Children.Add(cohereModelRow);
 
         // Speech recognition picks itself; this row only says which engine is in use.
         var speechRow = new WpfControls.Grid { Margin = new Wpf.Thickness(0, 0, 0, 2) };
@@ -2540,6 +2781,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             SecretAccount.Anthropic => ApiKeyValidationTarget.Anthropic,
             SecretAccount.OpenAI => ApiKeyValidationTarget.OpenAI,
             SecretAccount.OpenRouter => ApiKeyValidationTarget.OpenRouter,
+            SecretAccount.DeepSeek => ApiKeyValidationTarget.DeepSeek,
             SecretAccount.Custom => ApiKeyValidationTarget.Custom(_appState.CustomBaseUrl),
             _ => null
         };
@@ -2679,7 +2921,9 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             _appState.CustomBaseUrl,
             _appState.CustomModelId,
             _appState.AnthropicFastModel,
-            _appState.OpenAIFastModel);
+            _appState.OpenAIFastModel,
+            _appState.HasDeepSeekKey,
+            _appState.DeepSeekModelId);
 
         var perms = _appState.Permissions;
         var build = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.5.8";
@@ -2687,6 +2931,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         {
             LLMProviderChoice.OpenAI => _appState.OpenAIFastModel,
             LLMProviderChoice.OpenRouter => _appState.OpenRouterModelId,
+            LLMProviderChoice.DeepSeek => _appState.DeepSeekModelId,
             LLMProviderChoice.Custom => string.IsNullOrWhiteSpace(_appState.CustomModelId) ? "(unset)" : _appState.CustomModelId,
             _ => _appState.AnthropicFastModel
         };
@@ -2694,10 +2939,14 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         var settingsRows = new List<(string Key, string Value)>
         {
             ("provider", $"{provider} ({readiness})"),
+            ("helper_model", _appState.HelperModel.ToString()),
             ("effort", _appState.ReasoningEffort.DisplayName()),
             ("speech", _appState.UsesSystemSpeechForCommands
                 ? $"earlybird + windows speech ({_appState.SpeechPlan.PrimaryLanguage})"
-                : _appState.SttMode == STTProviderMode.WindowsLocal ? "windows speech" : $"earlybird + {_appState.ParakeetModelChoice.ShortName().ToLowerInvariant()}"),
+                : _appState.SttMode == STTProviderMode.WindowsLocal ? "windows speech" : $"earlybird + {_appState.SttEngine.DisplayName().ToLowerInvariant()}"),
+            ("transcription_engine", _appState.UsesCohereTranscribe
+                ? $"cohere_transcribe ({(_appState.IsCohereModelInstalled ? "installed" : "missing")})"
+                : $"parakeet ({_appState.ParakeetModelChoice.ShortName().ToLowerInvariant()})"),
             ("voice_reply", _appState.VoiceReplyChoice.ToString()),
             ("listening_enabled", _appState.ListeningEnabled ? "on" : "off"),
             ("paused_for_lock", _appState.IsListeningPausedForLock ? "yes" : "no"),
@@ -2720,6 +2969,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
                 : "n/a"),
             ("earlybird", _appState.IsEarlybirdAvailable ? (_appState.IsEarlybirdLoadedInRam ? "loaded" : "available") : "missing"),
             ("parakeet", _appState.IsParakeetInstalled ? (_appState.IsParakeetLoadedInRam ? "loaded" : "installed") : "not_installed"),
+            ("cohere_transcribe", _appState.IsCohereModelInstalled ? (_appState.IsCohereLoadedInRam ? "loaded" : "installed") : "not_installed"),
             ("silero_vad", _appState.IsSileroVadInstalled ? (_appState.IsSileroVadLoaded ? "loaded" : "installed") : "not_installed")
         };
 

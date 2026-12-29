@@ -10,7 +10,8 @@ public enum LLMProviderChoice
     Anthropic,
     OpenAI,
     Custom,
-    OpenRouter
+    OpenRouter,
+    DeepSeek
 }
 
 /// <summary>The small model that answers quick yes-or-no questions next to the main one.</summary>
@@ -18,7 +19,9 @@ public enum LLMProviderChoice
 public enum HelperModelChoice
 {
     Google,
-    Jev
+    Jev,
+    /// <summary>OneJev/System One on this computer: a local Flide or OneJev server, see <c>JevAccess.Local</c>.</summary>
+    Local
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -80,6 +83,14 @@ public enum ParakeetModelChoice
 {
     EnglishV2,
     MultilingualV3
+}
+
+/// <summary>Which local model writes the commands Earlybird wakes on. Parakeet is the downloaded default; Cohere Transcribe runs a GGUF the user points to.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SttEngineChoice
+{
+    Parakeet,
+    CohereTranscribe
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -167,7 +178,9 @@ public enum SecretAccount
     Custom,
     Jev,
     GeminiDecision,
-    OpenRouter
+    OpenRouter,
+    DeepSeek,
+    JevLocal
 }
 
 public enum ScrollDirection
@@ -195,6 +208,7 @@ public static class CoreEnumExtensions
         LLMProviderChoice.OpenAI => "OpenAI",
         LLMProviderChoice.OpenRouter => "OpenRouter",
         LLMProviderChoice.Custom => "Custom",
+        LLMProviderChoice.DeepSeek => "DeepSeek",
         _ => choice.ToString()
     };
 
@@ -205,6 +219,7 @@ public static class CoreEnumExtensions
         LLMProviderChoice.OpenAI => "openai",
         LLMProviderChoice.OpenRouter => "openrouter",
         LLMProviderChoice.Custom => "custom",
+        LLMProviderChoice.DeepSeek => "deepseek",
         _ => choice.ToString().ToLowerInvariant()
     };
 
@@ -216,6 +231,7 @@ public static class CoreEnumExtensions
             "openai" => LLMProviderChoice.OpenAI,
             "openrouter" => LLMProviderChoice.OpenRouter,
             "custom" => LLMProviderChoice.Custom,
+            "deepseek" => LLMProviderChoice.DeepSeek,
             _ => null
         };
 
@@ -262,6 +278,14 @@ public static class CoreEnumExtensions
         ParakeetModelChoice.MultilingualV3 => "Parakeet v3",
         _ => "Parakeet"
     };
+
+    public static string DisplayName(this SttEngineChoice choice) => choice switch
+    {
+        SttEngineChoice.CohereTranscribe => "Cohere Transcribe",
+        _ => "Parakeet"
+    };
+
+    public static string ShortName(this SttEngineChoice choice) => choice == SttEngineChoice.CohereTranscribe ? "Cohere Transcribe" : "Parakeet";
 
     public static string ArchiveDirectoryName(this ParakeetModelChoice choice) => choice switch
     {
@@ -458,7 +482,9 @@ public static class CoreEnumExtensions
         SecretAccount.Anthropic => "anthropic_api_key",
         SecretAccount.Custom => "custom_api_key",
         SecretAccount.OpenRouter => "openrouter_api_key",
+        SecretAccount.DeepSeek => "deepseek_api_key",
         SecretAccount.Jev => "jev_api_key",
+        SecretAccount.JevLocal => "jev_local_api_key",
         SecretAccount.GeminiDecision => "gemini_decision_api_key",
         _ => account.ToString().ToLowerInvariant()
     };

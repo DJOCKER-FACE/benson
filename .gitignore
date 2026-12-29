@@ -41,3 +41,8 @@ Library/
 # Speech recognition evaluation data and your own recordings (never committed)
 TestData/
 __pycache__/
+
+# Local OneJev bridge (tools/onejev-local)
+.venv/
+tools/onejev-local/model/
+tools/onejev-local/__pycache__/
