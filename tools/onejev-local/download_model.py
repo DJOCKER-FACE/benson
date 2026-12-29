@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Downloads the OneJev1.6-0.8B ONNX int8 text-decoder export into ./model.
+"""Downloads the OneJev1.6-0.8B ONNX int8 text-decoder export.
 
-Source: https://huggingface.co/altertable-ai/onejev1.6-0.8b-onnx-int8 (Apache-2.0, see NOTICE and LICENSES.md).
-The two files are about 1.0 GB in total.
+Default destination: %LOCALAPPDATA%\\Benson\\Models\\OneJev on Windows, ~/.local/share/Benson/Models/OneJev elsewhere
+(the same folder Benson's sidecar uses). Source: https://huggingface.co/altertable-ai/onejev1.6-0.8b-onnx-int8
+(Apache-2.0, see NOTICE and LICENSES.md). The two files are about 1.0 GB in total.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import urllib.request
@@ -18,10 +20,17 @@ FILES = [
 ]
 
 
+def default_model_dir() -> str:
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(base, "Benson", "Models", "OneJev")
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "Benson", "Models", "OneJev")
+
+
 def download(remote: str, dest: str, expected_min: int, expected_max: int) -> None:
     url = f"{BASE}/{remote}"
     tmp = dest + ".part"
-    req = urllib.request.Request(url, headers={"User-Agent": "benson-onejev-local/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "benson-onejev-local/1.1"})
     with urllib.request.urlopen(req) as resp, open(tmp, "wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
@@ -47,7 +56,10 @@ def download(remote: str, dest: str, expected_min: int, expected_max: int) -> No
 
 
 def main() -> int:
-    model_dir = os.path.join(HERE, "model")
+    parser = argparse.ArgumentParser(description="Download OneJev1.6-0.8B ONNX int8 for Benson")
+    parser.add_argument("--model-dir", default=default_model_dir(), help="where model.onnx and tokenizer.json go")
+    args = parser.parse_args()
+    model_dir = args.model_dir
     os.makedirs(model_dir, exist_ok=True)
     for remote, name, expected in FILES:
         dest = os.path.join(model_dir, name)
@@ -55,8 +67,9 @@ def main() -> int:
             print(f"Already downloaded: {dest}")
             continue
         print(f"Downloading {remote} -> {dest}")
+        sys.stdout.flush()
         download(remote, dest, expected // 2, expected * 2)
-    print("Done. Start the server with: python server.py")
+    print("Done.")
     return 0
 
 

@@ -593,7 +593,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                 {
                     var hybridNote = _appState.UsesSystemSpeechForCommands
                         ? $" + system speech for {_appState.SpeechPlan.PrimaryLanguageTag} commands"
-                        : (_parakeet.IsModelDownloaded ? " + Parakeet parallel refine" : string.Empty);
+                        : (_parakeet.IsModelDownloaded ? $" + {_appState.SttEngine.ShortName()} parallel refine" : string.Empty);
                     _appState.AppendLog($"Speech engine: Earlybird-29M (-90ms stream{hybridNote})");
                 }
                 else
@@ -3571,14 +3571,14 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                         if (speculativeParakeet is not null)
                         {
                             var pk = await speculativeParakeet.ConfigureAwait(false);
-                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, "Parakeet", p.Address);
+                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, _appState.SttEngine.ShortName(), p.Address);
                         }
                         else if (_parakeet.IsModelDownloaded &&
                                  pcmSnapshot.Length >= MinSpeechClipSamples &&
                                  EarlybirdLocalStt.ShouldRefineWithParakeet(finalUpdate, resolvedCmd, wakeWord, wasWakeCaptured))
                         {
                             var pk = await TranscribeWithParakeetAsync(pcmSnapshot, wakeWord, wasWakeCaptured, localCt).ConfigureAwait(false);
-                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, "Parakeet", p.Address);
+                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, _appState.SttEngine.ShortName(), p.Address);
                         }
                     }
 
@@ -4199,7 +4199,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
         }
         catch (Exception ex)
         {
-            _appState.AppendLog($"Parakeet transcribe fallback: {ex.Message}");
+            _appState.AppendLog($"{_appState.SttEngine.ShortName()} transcribe fallback: {ex.Message}");
             return null;
         }
     }

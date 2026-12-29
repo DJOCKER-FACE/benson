@@ -52,6 +52,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
     private readonly SelectableStt _parakeet;
     private readonly ISileroVad _silero;
     private readonly SherpaVoiceModel _voiceModel;
+    private readonly LocalJevServerHost _localJev;
 
     private readonly GuideModeController _guide;
     private readonly WakeAndSttController _wakeStt;
@@ -124,6 +125,10 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _parakeet.SetActiveModelChoice(_state.ParakeetModelChoice);
         _silero = new SherpaSileroVad(_state.AppendLog);
         _voiceModel = new SherpaVoiceModel(_state.AppendLog);
+
+        // The local OneJev helper runs as our hidden sidecar: started on demand, exits when idle, stopped with us.
+        _localJev = new LocalJevServerHost(_state.AppendLog);
+        JevClient.LocalServerStarter = _localJev.EnsureRunningAsync;
 
         _guide = new GuideModeController(_state, _vision, _cues, this);
 
@@ -974,7 +979,21 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 _tray.UpdatePhase(_state.Phase, _state.IsWakeListeningEnabled && !_state.IsListeningPausedForLock, _state.IsSessionAwake);
                 SyncLiveVisionBuffer();
                 SyncParakeetResidency();
-                if (_state.IsSessionAwake) RefreshSensitiveSites(force: true);
+                if (_state.IsSessionAwake)
+                {
+                    RefreshSensitiveSites(force: true);
+                    PrewarmLocalJevServer();
+                }
+                else
+                {
+                    // Session ended ("sleep" or the open-mic window ran out): do not keep the helper sidecar in RAM.
+                    _localJev.StopOwnedServer();
+                }
+                break;
+
+            case nameof(AppState.HelperModel):
+            case nameof(AppState.LocalJevEndpoint):
+                if (_state.IsSessionAwake) PrewarmLocalJevServer();
                 break;
 
             case nameof(AppState.ExcludedPrivacyApps):
@@ -1101,6 +1120,17 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 _state.IsCohereLoadedInRam = _parakeet.CohereLoadedInRam;
             });
         }
+    }
+
+    /// <summary>Starts the local OneJev sidecar in the background as the session wakes, so the first check is fast.</summary>
+    private void PrewarmLocalJevServer()
+    {
+        if (!_state.UsesLocalJevHelper || _state.LocalJevAccess() is not { } access) return;
+        _ = Task.Run(async () =>
+        {
+            try { await _localJev.EnsureRunningAsync(access.Endpoint).ConfigureAwait(false); }
+            catch { }
+        });
     }
 
     private void StartWakeListenerSafe()
@@ -1540,6 +1570,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 _silero.Dispose();
         }
         catch { }
+        try { JevClient.LocalServerStarter = null; _localJev.Dispose(); } catch { }
         try { _parakeet.Dispose(); } catch { }
         try { _windowsSpeech.Dispose(); } catch { }
         try { _tts.Dispose(); } catch { }

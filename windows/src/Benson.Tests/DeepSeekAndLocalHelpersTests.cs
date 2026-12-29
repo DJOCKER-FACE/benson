@@ -175,24 +175,104 @@ public sealed class LocalOneJevHelperTests
         Assert.That(JevAccess.IsUsableLocalEndpoint("ftp://127.0.0.1/x", out _), Is.False);
     }
 
-    [Test]
-    public async Task LocalVoiceTriageSendsNoModelAndNoAuthorizationWithoutAKey()
+    private sealed class QueueHandler(params string[] replies) : HttpMessageHandler
     {
-        var handler = new CaptureHandler("""{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.91},"wants_sleep":{"type":"noul","noul":0.03}},"usage":{"input_tokens":210}}""");
+        private readonly Queue<string> _replies = new(replies);
+        public List<(Uri Uri, string Body)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add((request.RequestUri!, await request.Content!.ReadAsStringAsync(cancellationToken)));
+            string reply = _replies.Count > 0 ? _replies.Dequeue() : "{}";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply, Encoding.UTF8, "application/json") };
+        }
+    }
+
+    [Test]
+    public async Task LocalVoiceTriageAsksOnlyAddressedForAnOrdinaryCommand()
+    {
+        var handler = new CaptureHandler("""{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.91}},"usage":{"input_tokens":118}}""");
         var client = new JevClient(new HttpClient(handler));
         var triage = await client.ClassifyVoiceUtteranceAsync(
             "Benson, close the window", "benson", "Notepad",
             JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
         Assert.That(triage, Is.Not.Null);
         Assert.That(triage!.AddressedToJarvisProb, Is.EqualTo(0.91).Within(1e-9));
-        Assert.That(triage.WantsSleepProb, Is.EqualTo(0.03).Within(1e-9));
-        Assert.That(triage.InputTokens, Is.EqualTo(210));
+        Assert.That(triage.WantsSleepProb, Is.EqualTo(0), "sleep is not asked when the words cannot be a stop request");
+        Assert.That(triage.InputTokens, Is.EqualTo(118));
         Assert.That(handler.Uri!.AbsoluteUri, Is.EqualTo("http://127.0.0.1:8000/v1/systemone"));
         Assert.That(handler.Headers.ContainsKey("Authorization"), Is.False);
         Assert.That(handler.Headers.ContainsKey("X-Title"), Is.False);
         var body = JsonNode.Parse(handler.Body)!.AsObject();
         Assert.That(body.ContainsKey("model"), Is.False, "a local server serves one model and needs no model field");
-        Assert.That(body["questions"]!["addressed_to_assistant"]!["type"]!.GetValue<string>(), Is.EqualTo("noul"));
+        var questions = body["questions"]!.AsObject();
+        Assert.That(questions.Select(q => q.Key), Is.EqualTo(new[] { "addressed_to_assistant" }), "one question instead of two halves the tokens");
+        Assert.That(questions["addressed_to_assistant"]!["type"]!.GetValue<string>(), Is.EqualTo("noul"));
+    }
+
+    [Test]
+    public async Task LocalVoiceTriageAsksBothQuestionsWhenTheWordsSoundLikeStopOrSleep()
+    {
+        var handler = new CaptureHandler("""{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.93},"wants_sleep":{"type":"noul","noul":0.88}},"usage":{"input_tokens":210}}""");
+        var triage = await new JevClient(new HttpClient(handler)).ClassifyVoiceUtteranceAsync(
+            "Benson, go to sleep", "benson", "Notepad",
+            JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
+        Assert.That(triage, Is.Not.Null);
+        Assert.That(triage!.WantsSleepProb, Is.EqualTo(0.88).Within(1e-9));
+        Assert.That(triage.WantsSleep, Is.True);
+        var questions = JsonNode.Parse(handler.Body)!["questions"]!.AsObject();
+        Assert.That(questions.Select(q => q.Key), Is.EquivalentTo(new[] { "addressed_to_assistant", "wants_sleep" }));
+    }
+
+    [Test]
+    public async Task LocalVoiceTriageDoubleChecksSideChatterWithTheSleepQuestion()
+    {
+        var handler = new QueueHandler(
+            """{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.08}},"usage":{"input_tokens":120}}""",
+            """{"answers":{"wants_sleep":{"type":"noul","noul":0.94}},"usage":{"input_tokens":100}}""");
+        var triage = await new JevClient(new HttpClient(handler)).ClassifyVoiceUtteranceAsync(
+            "So anyway I told him the tickets are ready", "benson", "Notepad",
+            JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
+        Assert.That(handler.Requests, Has.Count.EqualTo(2), "a possible side remark is checked for a sleep request too");
+        Assert.That(triage, Is.Not.Null);
+        Assert.That(triage!.AddressedToJarvisProb, Is.EqualTo(0.08).Within(1e-9));
+        Assert.That(triage.WantsSleepProb, Is.EqualTo(0.94).Within(1e-9));
+        Assert.That(triage.IsLikelySideChatter, Is.False, "it asked to stop listening");
+        Assert.That(triage.InputTokens, Is.EqualTo(220), "both requests' tokens are counted");
+        Assert.That(handler.Requests[1].Body, Does.Contain("wants_sleep"));
+    }
+
+    [Test]
+    public async Task NamedSentenceAsksOnlyTheAddressedQuestion()
+    {
+        var handler = new CaptureHandler("""{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.02}},"usage":{"input_tokens":105}}""");
+        var triage = await new JevClient(new HttpClient(handler)).ClassifyNamedSentenceAsync(
+            "Benson is really quick", "benson", "Notes", JevAccess.Local("http://127.0.0.1:8000/v1/systemone"));
+        Assert.That(triage, Is.Not.Null);
+        Assert.That(triage!.AddressedToJarvisProb, Is.EqualTo(0.02).Within(1e-9));
+        Assert.That(triage.WantsSleepProb, Is.EqualTo(0));
+        Assert.That(triage.IsLikelySideChatter, Is.True);
+        var questions = JsonNode.Parse(handler.Body)!["questions"]!.AsObject();
+        Assert.That(questions.Select(q => q.Key), Is.EqualTo(new[] { "addressed_to_assistant" }));
+    }
+
+    [Test]
+    public async Task LocalServerStarterIsCalledBeforeALocalRequest()
+    {
+        var handler = new CaptureHandler("""{"answers":{"addressed_to_assistant":{"type":"noul","noul":0.9}},"usage":{"input_tokens":100}}""");
+        Uri? startedFor = null;
+        JevClient.LocalServerStarter = (endpoint, _) => { startedFor = endpoint; return Task.CompletedTask; };
+        try
+        {
+            var triage = await new JevClient(new HttpClient(handler)).ClassifyNamedSentenceAsync(
+                "Benson open Notepad", "benson", "Notes", JevAccess.Local("http://127.0.0.1:8123/v1/systemone"));
+            Assert.That(triage, Is.Not.Null);
+            Assert.That(startedFor?.AbsoluteUri, Is.EqualTo("http://127.0.0.1:8123/v1/systemone"));
+        }
+        finally
+        {
+            JevClient.LocalServerStarter = null;
+        }
     }
 
     [Test]

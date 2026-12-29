@@ -1394,7 +1394,7 @@ public sealed partial class JarvisOrchestrator : IDisposable
         var triage = judge switch
         {
             { GoogleKey: { } key } => await Gemini.ClassifyNamedSentenceAsync(sentence, wakeWord, front, key, limit).ConfigureAwait(false),
-            { Jev: { } access } => await Jev.ClassifyVoiceUtteranceAsync(sentence, wakeWord, front, access, limit).ConfigureAwait(false),
+            { Jev: { } access } => await Jev.ClassifyNamedSentenceAsync(sentence, wakeWord, front, access, limit).ConfigureAwait(false),
             _ => null
         };
         if (triage is null) return false;

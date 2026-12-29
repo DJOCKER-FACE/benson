@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Benson.Core.Models;
 using Benson.Core.Security;
 
@@ -143,6 +144,44 @@ public sealed class JevClient
         Math.Max(0, inputTokens) * InputCostPerMillionUsd / 1_000_000.0;
 
     /// <summary>
+    /// Benson sets this to start its bundled local OneJev server (a hidden sidecar) before a local request goes out.
+    /// It returns at once when the server is already running.
+    /// </summary>
+    public static Func<Uri, CancellationToken, Task>? LocalServerStarter { get; set; }
+
+    private const string AddressedInstructions =
+        "Determine whether the speaker is talking to the assistant itself right now: giving it a command, asking it a question, correcting it or telling it to stop. It is false when the speaker is talking to another person or to themselves, also when they mention the assistant by name, describe what it does or did, or quote a command.";
+
+    private const string SleepInstructions =
+        "Determine whether the speaker is directly instructing the assistant to stop listening, pause listening, or go to sleep.";
+
+    private static readonly Regex StopOrSleepCue = new(
+        @"\b(sleep|stop|pause|quit|exit|quiet|silence|hush|shut|enough|done|bye|goodbye|dismiss|later|rest|listening|wake)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>True when the words could be asking Benson to stop, pause or go to sleep.</summary>
+    internal static bool MentionsStopOrSleep(string? utterance) =>
+        !string.IsNullOrEmpty(utterance) && StopOrSleepCue.IsMatch(utterance);
+
+    private static JsonObject AddressedOnlyQuestions() => new()
+    {
+        ["addressed_to_assistant"] = new JsonObject
+        {
+            ["type"] = "noul",
+            ["instructions"] = AddressedInstructions
+        }
+    };
+
+    private static JsonObject SleepOnlyQuestions() => new()
+    {
+        ["wants_sleep"] = new JsonObject
+        {
+            ["type"] = "noul",
+            ["instructions"] = SleepInstructions
+        }
+    };
+
+    /// <summary>
     /// The two questions about something heard, word for word as on the Mac: they were scored on 160 sentences with the
     /// name in them.
     /// </summary>
@@ -151,14 +190,59 @@ public sealed class JevClient
         ["addressed_to_assistant"] = new JsonObject
         {
             ["type"] = "noul",
-            ["instructions"] = "Determine whether the speaker is talking to the assistant itself right now: giving it a command, asking it a question, correcting it or telling it to stop. It is false when the speaker is talking to another person or to themselves, also when they mention the assistant by name, describe what it does or did, or quote a command."
+            ["instructions"] = AddressedInstructions
         },
         ["wants_sleep"] = new JsonObject
         {
             ["type"] = "noul",
-            ["instructions"] = "Determine whether the speaker is directly instructing the assistant to stop listening, pause listening, or go to sleep."
+            ["instructions"] = SleepInstructions
         }
     };
+
+    /// <summary>
+    /// Judges a sentence with Benson's name in it: said to Benson, or about it. Asks only the one question this needs
+    /// (half the tokens and about half the latency of the two-question voice triage).
+    /// </summary>
+    public async Task<JevVoiceTriage?> ClassifyNamedSentenceAsync(
+        string sentence,
+        string wakeWord,
+        string frontmostApp,
+        JevAccess access,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(access.Key) && !access.IsLocal)
+            return null;
+
+        JsonObject questions = AddressedOnlyQuestions();
+        string json;
+        if (access.ViaOpenRouter)
+        {
+            json = new JsonObject
+            {
+                ["model"] = OpenRouterModelId,
+                ["state"] = $"Assistant name: {wakeWord}\nActive {HostPlatform.OsName} app: {frontmostApp}\nTranscript: {sentence}",
+                ["questions"] = questions,
+                ["provider"] = new JsonObject { ["data_collection"] = "deny", ["zdr"] = true }
+            }.ToJsonString(LlmNetworking.JsonOptions);
+        }
+        else
+        {
+            var state = new JsonObject
+            {
+                ["assistant_name"] = wakeWord,
+                ["active_app"] = frontmostApp,
+                ["heard_speech"] = sentence
+            };
+            json = access.IsLocal ? BuildLocalRequestJson(state, questions) : BuildRequestJson(LatestModelId, state, questions);
+        }
+
+        var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct).ConfigureAwait(false);
+        if (resp is null)
+            return null;
+
+        double addrProb = ExtractNoul(resp.Value.Answers, "addressed_to_assistant") ?? 1.0;
+        return new JevVoiceTriage(addrProb, 0.0, resp.Value.InputTokens, resp.Value.LatencyMs, resp.Value.CostUsd);
+    }
 
     /// <summary>
     /// Classifies whether something heard was said to Benson and/or requests sleep. <paramref name="utterance"/> is the
@@ -174,13 +258,39 @@ public sealed class JevClient
         if (string.IsNullOrEmpty(access.Key) && !access.IsLocal)
             return null;
 
-        string json = access.IsLocal
-            ? BuildLocalRequestJson(new JsonObject
+        var state = new JsonObject
+        {
+            ["assistant_name"] = wakeWord,
+            ["active_app"] = frontmostApp,
+            ["heard_speech"] = utterance
+        };
+
+        if (access.IsLocal && !MentionsStopOrSleep(utterance))
+        {
+            // A local CPU model pays for every token. Ordinary speech only needs the addressed question; the
+            // sleep question is asked only when the first answer says the speech may not be for Benson.
+            long started = Stopwatch.GetTimestamp();
+            var first = await SendRawJsonAsync(BuildLocalRequestJson(state, AddressedOnlyQuestions()), includeVisionHeader: false, access, ct).ConfigureAwait(false);
+            if (first is null)
+                return null;
+
+            double addressed = ExtractNoul(first.Value.Answers, "addressed_to_assistant") ?? 1.0;
+            double sleep = 0.0;
+            int tokens = first.Value.InputTokens;
+            if (addressed < 0.25)
             {
-                ["assistant_name"] = wakeWord,
-                ["active_app"] = frontmostApp,
-                ["heard_speech"] = utterance
-            }, AddresseeQuestions())
+                var second = await SendRawJsonAsync(BuildLocalRequestJson(state, SleepOnlyQuestions()), includeVisionHeader: false, access, ct).ConfigureAwait(false);
+                if (second is not null)
+                {
+                    sleep = ExtractNoul(second.Value.Answers, "wants_sleep") ?? 0.0;
+                    tokens += second.Value.InputTokens;
+                }
+            }
+            return new JevVoiceTriage(addressed, sleep, tokens, LlmNetworking.ElapsedMs(started), null);
+        }
+
+        string json = access.IsLocal
+            ? BuildLocalRequestJson(state, AddresseeQuestions())
             : BuildAddresseeRequestJson(utterance, wakeWord, frontmostApp, access.ViaOpenRouter);
         var resp = await SendRawJsonAsync(json, includeVisionHeader: false, access, ct).ConfigureAwait(false);
         if (resp is null)
@@ -615,6 +725,22 @@ public sealed class JevClient
         JevAccess access,
         CancellationToken ct)
     {
+        if (access.IsLocal && LocalServerStarter is { } starter)
+        {
+            try
+            {
+                await starter(access.Endpoint, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // The request below then fails fast on its own when the server is not up.
+            }
+        }
+
         long start = Stopwatch.GetTimestamp();
         using var req = new HttpRequestMessage(HttpMethod.Post, access.Endpoint)
         {

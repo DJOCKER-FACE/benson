@@ -66,6 +66,12 @@ def render(state, question):
 class DecisionModel:
     def __init__(self, model_dir=os.path.join(HERE, "model"), threads=None, max_len=32768):
         so = ort.SessionOptions()
+        # Benson tuning: all graph fusions on, one inter-op thread, no memory pattern, and let worker
+        # threads spin briefly between the many small matmuls of a forward pass (about 15% faster here).
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        so.enable_mem_pattern = False
+        so.inter_op_num_threads = 1
+        so.add_session_config_entry("session.intra_op.allow_spinning", "1")
         if threads:
             so.intra_op_num_threads = int(threads)
         self.sess = ort.InferenceSession(os.path.join(model_dir, "model.onnx"), so, providers=["CPUExecutionProvider"])

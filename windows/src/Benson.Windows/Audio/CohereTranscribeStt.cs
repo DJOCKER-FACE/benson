@@ -107,12 +107,12 @@ public sealed class CohereTranscribeStt : IParakeetStt
                 return false;
             }
 
-            int threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 8);
+            int threads = Math.Clamp(Environment.ProcessorCount * 3 / 4, 2, 12);
             _session = await Task.Run(() => TranscribeSession.Open(path, threads), ct).ConfigureAwait(false);
             _loadedPath = path;
             _loaded = true;
             _lastError = null;
-            _log?.Invoke($"Cohere Transcribe loaded: {Path.GetFileName(path)} ({threads} threads, $0 offline)");
+            _log?.Invoke($"Cohere Transcribe loaded: {Path.GetFileName(path)} ({_session.Backend}, {threads} threads, $0 offline)");
             return true;
         }
         catch (OperationCanceledException)
