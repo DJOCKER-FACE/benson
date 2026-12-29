@@ -6,7 +6,7 @@
       "liveDictationMs" : 720,
       "minSinceTextMs" : 160,
       "shortMs" : 820,
-      "speculativeDraftMs" : 180,
+      "speculativeDraftMs" : 340,
       "threeWordsMs" : 680
     },
     "earlybird" : {
@@ -15,7 +15,7 @@
       "liveDictationMs" : 600,
       "minSinceTextMs" : 120,
       "shortMs" : 700,
-      "speculativeDraftMs" : 150,
+      "speculativeDraftMs" : 320,
       "threeWordsMs" : 540
     },
     "emptyWakeListenMs" : 3800,

@@ -50,8 +50,8 @@ public sealed class ActionJournal
     /// </summary>
     public const int CompactionOverrun = 40;
     /// <summary>Most recent <c>Ran:</c> notes kept next to the conversation.</summary>
-    public const int CompactionMaxOtherLines = 30;
-    private const int CompactionWordsLimit = 700, CompactionNoteLimit = 260;
+    public const int CompactionMaxOtherLines = 60;
+    private const int CompactionWordsLimit = 700, CompactionNoteLimit = 320;
 
     private readonly object _lock = new();
     private string? _currentCommand;

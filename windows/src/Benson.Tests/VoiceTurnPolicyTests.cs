@@ -145,11 +145,12 @@ public sealed class VoiceTurnPolicyTests
         Assert.That(VoiceEndpointPolicy.TargetSilenceMs("can you explain that", earlybird, _english), Is.EqualTo(460));
         Assert.That(VoiceEndpointPolicy.TargetSilenceMs("summarize this", earlybird, _english), Is.LessThan(1000));
 
-        // Whatever the last word is: when more follows, it joins the command.
-        Assert.That(VoiceEndpointPolicy.TargetSilenceMs("send a message to my", earlybird, _english), Is.EqualTo(460));
+        // A trailing article or possessive is a mid-thought pause, not the end of the command.
+        Assert.That(VoiceEndpointPolicy.TargetSilenceMs("send a message to my", earlybird, _english), Is.GreaterThanOrEqualTo(VoiceEndpointPolicy.MidThoughtPauseMs));
 
         Assert.That(VoiceEndpointPolicy.FallbackSilenceMs("what is this", _english), Is.EqualTo(1100));
-        Assert.That(VoiceEndpointPolicy.FallbackSilenceMs("open youtube and", _english), Is.EqualTo(1100));
+        Assert.That(VoiceEndpointPolicy.FallbackSilenceMs("open youtube now", _english), Is.EqualTo(1100));
+        Assert.That(VoiceEndpointPolicy.FallbackSilenceMs("open youtube and", _english), Is.EqualTo(_english.Endpoint.FallbackTrailingMs));
         Assert.That(VoiceEndpointPolicy.FallbackSilenceMs("open the quarterly report now", _english), Is.EqualTo(850));
     }
 

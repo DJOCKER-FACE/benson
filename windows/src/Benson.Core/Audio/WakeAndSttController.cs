@@ -2124,6 +2124,7 @@ public sealed partial class WakeAndSttController : IReplyListener, IDisposable
                   WhoSpokeLocked(SpeechLoudness.Of(SnapshotCommandAudio()), UsualLoudnessLocked, Known(_voiceCheck?.Voice), _captureBeganAt)
                       == SpeechLoudness.Speaker.SomebodyElse) &&
                 !WakeWordMatcher.LooksLikeThirdPersonOrHypothetical(_latestCommandText) &&
+                !VoiceEndpointPolicy.EndsOnMidThoughtPause(_latestCommandText) &&
                 !VoiceTurnPolicy.IsDirectSleepCommand(_latestCommandText, _appState.WakeWord, lex) &&
                 VoiceCommandParsers.ParseLiveScroll(_latestCommandText)?.IsPureScroll != true &&
                 VoiceCommandParsers.ParseLiveDictation(_latestCommandText) is null)

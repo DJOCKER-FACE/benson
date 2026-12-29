@@ -106,6 +106,15 @@ public sealed class DeepSeekProviderTests
     }
 
     [Test]
+    public void DeepSeekCachedTokensArePricedLikeDeepSeeksOwnDiscount()
+    {
+        Assert.That(JarvisPrompts.EstimateCostUsd("deepseek-flash", 1_000_000, 0, 0, 0), Is.EqualTo(0.15).Within(1e-9));
+        Assert.That(JarvisPrompts.EstimateCostUsd("deepseek-flash", 0, 1_000_000, 0, 0), Is.EqualTo(0.003).Within(1e-9));
+        Assert.That(JarvisPrompts.EstimateCostUsd("deepseek-flash", 0, 0, 0, 1_000_000), Is.EqualTo(0.60).Within(1e-9));
+        Assert.That(JarvisPrompts.EstimateCostUsd("deepseek-v4-pro", 1_000_000, 0, 0, 0), Is.EqualTo(0.66).Within(1e-9));
+    }
+
+    [Test]
     public void StateTracksTheDeepSeekKeyAndModel()
     {
         using var folder = new NameCheckTests.TempFolder();

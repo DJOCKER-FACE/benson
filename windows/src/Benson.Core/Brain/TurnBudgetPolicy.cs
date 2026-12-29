@@ -8,7 +8,7 @@ public static class TurnBudgetPolicy
 {
     public const int BaseTurns = 30;
     public const int ExtensionTurns = 10;
-    public const int HardCapTurns = 60;
+    public const int HardCapTurns = 100;
 
     /// <summary>How many recent plans are looked at.</summary>
     public const int PlanWindow = 6;

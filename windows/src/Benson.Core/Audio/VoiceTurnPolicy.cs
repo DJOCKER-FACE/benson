@@ -1001,16 +1001,41 @@ public static class VoiceEndpointPolicy
         return false;
     }
 
-    /// <summary>The shortest wait after speech that stops on a comma or a correction opener.</summary>
-    public const int MidThoughtPauseMs = 700;
+    /// <summary>The shortest wait after speech that stops mid-thought: on a comma, a correction opener or a dangling connector.</summary>
+    public const int MidThoughtPauseMs = 900;
 
     /// <summary>Words that open a correction or an aside rather than end a command.</summary>
     private static readonly HashSet<string> CorrectionOpeners = new(StringComparer.Ordinal) { "actually", "cancel", "sorry", "wait", "meant" };
 
     /// <summary>
+    /// Words that almost always have more after them: conjunctions, articles, possessives, prepositions that need an
+    /// object, auxiliaries and hesitations ("scroll down and", "send a message to my", "click the", "open the file I
+    /// got from"). A trailing "down", "up", "on", "off", "in" or "out" is left out: "scroll down" and "turn it on" end there.
+    /// </summary>
+    private static readonly HashSet<string> DanglingWords = new(StringComparer.Ordinal)
+    {
+        "and", "or", "but", "so", "because", "cause", "then", "plus", "also", "than", "as",
+        "the", "a", "an", "my", "your", "our", "their", "its", "his", "her",
+        // "to", "for", "with", "from", "about" are left out: "which folder does this belong to" ends there.
+        "of", "into", "onto", "at",
+        "if", "when", "while", "which", "who", "whose",
+        "um", "umm", "uh", "uhh", "uhm", "er", "erm", "ah", "well"
+    };
+
+    /// <summary>Phrases that end unfinished: "and then", "going to", "I mean", "no wait", "or rather".</summary>
+    private static readonly string[] DanglingEndings =
+    [
+        "i mean", "no wait", "or rather", "and then", "so that", "in order", "as well as", "such as",
+        "going to", "gonna", "want to", "wanna", "need to", "have to", "has to", "had to", "trying to",
+        "able to", "supposed to", "used to", "about to", "make sure", "kind of", "sort of", "a couple of",
+        "a lot of", "one of", "some of", "all of", "part of", "because of", "instead of", "in front of", "next to"
+    ];
+
+    /// <summary>
     /// True when the speech so far stops where people pause and go on: on a comma, a dash or an ellipsis ("Reply to
-    /// Mohammed and say thanks,"), on a correction opener ("Benson, cancel", "actually", "I mean"), or on a bare "no"
-    /// ("No, the third one"). Then a short pause never ends the command. The Mac has the same rule.
+    /// Mohammed and say thanks,"), on a correction opener ("Benson, cancel", "actually", "I mean"), on a bare "no"
+    /// ("No, the third one"), or on a dangling connector, article or filler ("scroll down and", "send a message to my",
+    /// "click the"). Then a short pause never ends the command.
     /// </summary>
     public static bool EndsOnMidThoughtPause(string? partial)
     {
@@ -1020,9 +1045,10 @@ public static class VoiceEndpointPolicy
         var words = new string(text.ToLowerInvariant().Select(c => char.IsLetter(c) || c == '\'' ? c : ' ').ToArray())
             .Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (words.Length == 0) return false;
-        if (CorrectionOpeners.Contains(words[^1])) return true;
+        if (CorrectionOpeners.Contains(words[^1]) || DanglingWords.Contains(words[^1])) return true;
         if (words.Length == 1) return words[0] is "no" or "nope" or "nah";
-        return $"{words[^2]} {words[^1]}" is "i mean" or "no wait" or "or rather";
+        string ending = words[^1].Length > 0 && words[^2].Length > 0 ? $"{words[^2]} {words[^1]}" : string.Empty;
+        return ending.Length > 0 && Array.IndexOf(DanglingEndings, ending) >= 0;
     }
 
     /// <summary>

@@ -170,7 +170,7 @@ public sealed class AgentCoreLongTaskTests
         var movingNotes = new List<string> { "Step 1", "Step 2", "Step 3", "Step 4" };
         Assert.That(TurnBudgetPolicy.ShouldExtend(turn: 30, limit: 30, movingNotes, consecutiveFailedTurns: 0, unchangedStreak: 0), Is.True);
         Assert.That(TurnBudgetPolicy.ShouldExtend(turn: 29, limit: 30, movingNotes, consecutiveFailedTurns: 0, unchangedStreak: 0), Is.False);
-        Assert.That(TurnBudgetPolicy.ShouldExtend(turn: 60, limit: 60, movingNotes, consecutiveFailedTurns: 0, unchangedStreak: 0), Is.False);
+        Assert.That(TurnBudgetPolicy.ShouldExtend(turn: TurnBudgetPolicy.HardCapTurns, limit: TurnBudgetPolicy.HardCapTurns, movingNotes, consecutiveFailedTurns: 0, unchangedStreak: 0), Is.False);
         Assert.That(TurnBudgetPolicy.ShouldExtend(turn: 30, limit: 30, movingNotes, consecutiveFailedTurns: 2, unchangedStreak: 0), Is.False);
         Assert.That(TurnBudgetPolicy.ShouldExtend(turn: 30, limit: 30, movingNotes, consecutiveFailedTurns: 0, unchangedStreak: 2), Is.False);
 
@@ -180,7 +180,7 @@ public sealed class AgentCoreLongTaskTests
         Assert.That(TurnBudgetPolicy.ShouldExtend(turn: 30, limit: 30, [], 0, 0), Is.False);
 
         Assert.That(TurnBudgetPolicy.NextLimit(30), Is.EqualTo(40));
-        Assert.That(TurnBudgetPolicy.NextLimit(55), Is.EqualTo(TurnBudgetPolicy.HardCapTurns));
+        Assert.That(TurnBudgetPolicy.NextLimit(TurnBudgetPolicy.HardCapTurns - 5), Is.EqualTo(TurnBudgetPolicy.HardCapTurns));
 
         var reply = TurnBudgetPolicy.LimitReply(30, "Items 13 to 20 of the list", null);
         Assert.That(reply, Does.Contain("30 steps"));

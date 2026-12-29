@@ -258,7 +258,20 @@ public static class JarvisPrompts
         double cacheWritePerM;
         double outPerM;
 
-        if (m.Contains("haiku", StringComparison.Ordinal))
+        if (m.Contains("deepseek", StringComparison.Ordinal))
+        {
+            // Official DeepSeek platform list prices (off-peak): a cache hit is about 1/50th of a miss, so
+            // keeping the prefix stable is what makes long sessions cheap.
+            if (m.Contains("pro", StringComparison.Ordinal))
+            {
+                inPerM = 0.66; cacheReadPerM = 0.022; cacheWritePerM = 0.66; outPerM = 1.98;
+            }
+            else
+            {
+                inPerM = 0.15; cacheReadPerM = 0.003; cacheWritePerM = 0.15; outPerM = 0.60;
+            }
+        }
+        else if (m.Contains("haiku", StringComparison.Ordinal))
         {
             inPerM = 0.10; cacheReadPerM = 0.01; cacheWritePerM = 0.125; outPerM = 0.50;
         }
@@ -281,11 +294,6 @@ public static class JarvisPrompts
         else if (m.Contains("flash", StringComparison.Ordinal) || m.Contains("gemini", StringComparison.Ordinal))
         {
             inPerM = 0.15; cacheReadPerM = 0.0375; cacheWritePerM = 0.15; outPerM = 0.60;
-        }
-        else if (m.Contains("deepseek", StringComparison.Ordinal) && m.Contains("pro", StringComparison.Ordinal))
-        {
-            // Official DeepSeek V4 Pro off-peak list price.
-            inPerM = 0.66; cacheReadPerM = 0.022; cacheWritePerM = 0.66; outPerM = 1.98;
         }
         else
         {

@@ -7,9 +7,10 @@ namespace Benson.Core.Brain;
 internal sealed class TaskGoal(string command)
 {
     /// <summary>Goal lines and the completion check show this much.</summary>
-    public const int MaxLength = 1_000;
-    private const int MaxFirstLength = 260;
-    private const int MaxAdditionLength = 200;
+    public const int MaxLength = 1_500;
+    /// <summary>The first command is kept whole up to this length, so a long goal given up front does not lose its details.</summary>
+    private const int MaxFirstLength = 1_000;
+    private const int MaxAdditionLength = 220;
 
     private readonly List<string> _additions = [];
 

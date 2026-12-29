@@ -739,7 +739,7 @@ public sealed record VoiceLexicon
                 InstantCommandMs = 300,
                 LiveDictationMs = 600,
                 MinSinceTextMs = 120,
-                SpeculativeDraftMs = 150
+                SpeculativeDraftMs = 320
             },
             Apple = new EngineEndpointConfig
             {
@@ -749,7 +749,7 @@ public sealed record VoiceLexicon
                 InstantCommandMs = 340,
                 LiveDictationMs = 720,
                 MinSinceTextMs = 160,
-                SpeculativeDraftMs = 180
+                SpeculativeDraftMs = 340
             },
             PureScrollMs = 240,
             SteeringShortMs = 620,

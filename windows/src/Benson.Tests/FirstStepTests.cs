@@ -137,7 +137,7 @@ public sealed class FirstStepTests
                      ("switch the subtitles on", "switch the subtitles over"), ("let everybody else in", "let everybody else go"),
                      ("which folder does this belong to", "which folder does this belong inside"),
                      ("tell me who this song is by", "tell me who this song is"), ("dim it and leave it on", "dim it and leave it"),
-                     ("rename this folder and", "rename this folder now"), ("play the next", "play the song"), ("find the cheapest", "find the shop"),
+                     ("rename this folder now", "rename this folder please"), ("play the next", "play the song"), ("find the cheapest", "find the shop"),
                  })
         {
             Assert.That(Wait(ending), Is.EqualTo(Wait(plain)), ending);

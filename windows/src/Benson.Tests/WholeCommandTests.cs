@@ -254,9 +254,15 @@ public sealed class WholeCommandTests
     [TestCase("make it blue, I mean", true)]
     [TestCase("No", true)]
     [TestCase("wait...", true)]
+    [TestCase("okay now try to scroll down and", true)]
+    [TestCase("send a message to my", true)]
+    [TestCase("click the", true)]
+    [TestCase("open youtube and", true)]
     [TestCase("search for flights to Lisbon", false)]
     [TestCase("say no", false)]
     [TestCase("what does it mean", false)]
+    [TestCase("scroll down", false)]
+    [TestCase("turn it on", false)]
     [TestCase("", false)]
     public void APauseInAThoughtDoesNotEndIt(string partial, bool goesOn)
     {

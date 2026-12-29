@@ -1325,6 +1325,16 @@ public sealed partial class JarvisOrchestrator : IDisposable
             return;
         }
 
+        // Clearly a command or a correction to what Benson is doing: steer at once, without waiting for a helper round-trip.
+        // This is what keeps talking to Benson while it thinks or acts responsive. While a name check is still judging a
+        // sentence (about half a second), the helper screens the words as before, so a command said beside talk about Benson
+        // is dropped together with it.
+        if (fromOpenSession && Volatile.Read(ref _nameChecksPending) == 0 && OpenMicAddressee.AllowsSteering(text))
+        {
+            EnqueueSteeringNoteNow(text);
+            return;
+        }
+
         if (fromOpenSession && (_state.UsesGoogleHelper || _state.UsesJevHelper || _state.UsesLocalJevHelper))
         {
             var wav = _consumeLatestWav();
@@ -1383,8 +1393,14 @@ public sealed partial class JarvisOrchestrator : IDisposable
         var cts = new CancellationTokenSource(NameCheckLimit);
         var limit = cts.Token;
         var judged = Task.Run(() => JudgeNameAsync(sentence, judge, limit), CancellationToken.None).WaitAsync(limit);
+        Interlocked.Increment(ref _nameChecksPending);
+        _ = judged.ContinueWith(_ => Interlocked.Decrement(ref _nameChecksPending), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return new NameCheck(NormalizeCmd(sentence), judged, cts);
     }
+
+    /// <summary>Name checks whose answer is still on its way (about half a second).</summary>
+    private int _nameChecksPending;
 
     private async Task<bool> JudgeNameAsync(string sentence, NameJudge judge, CancellationToken limit)
     {
